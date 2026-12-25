@@ -1,0 +1,151 @@
+import type {
+  HistoryItem,
+  OverallStatus,
+  QueueItem,
+  ScenarioId,
+  ThemeMode,
+  UnifiedSettings,
+  UpdateState,
+  WindowsUpdateState,
+} from "./types";
+import { t } from "./i18n";
+
+export function publicAsset(path: string): string {
+  const base = import.meta.env.BASE_URL || "/";
+  return `${base}${path.replace(/^\//, "")}`;
+}
+
+export function visibleWaiting(waiting: UpdateState["waiting"]): UpdateState["waiting"] {
+  return waiting.filter((item) => !item.hidden);
+}
+
+export function visibleHistory(history: HistoryItem[]): HistoryItem[] {
+  return history.filter((item) => item.result === "updated");
+}
+
+export function visibleQueue(queue: QueueItem[]): QueueItem[] {
+  return queue.filter((item) => item.status !== "failed" && item.status !== "waiting_for_close");
+}
+
+export function todayStamp(now = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+export function updatedTodayItems(state: UpdateState | null, now = new Date()): HistoryItem[] {
+  if (!state) return [];
+  const today = todayStamp(now);
+  return visibleHistory(state.history).filter((item) => item.finishedAt.slice(0, 10) === today);
+}
+
+export function updatedTodayCount(state: UpdateState | null, now = new Date()): number {
+  return updatedTodayItems(state, now).length;
+}
+
+export function appsAreActive(state: Pick<UpdateState, "queue"> | null): boolean {
+  if (!state) return false;
+  return visibleQueue(state.queue).some(
+    (item) =>
+      item.status === "queued" ||
+      item.status === "downloading" ||
+      item.status === "installing" ||
+      item.status === "completed",
+  );
+}
+
+export function windowsAreActive(windows: WindowsUpdateState | null | undefined): boolean {
+  if (!windows || windows.failed) return false;
+  return windows.status === "updating" || windows.status === "checking";
+}
+
+export function userFacingStatus(state: UpdateState | null): OverallStatus {
+  if (!state) return "checking";
+  if (appsAreActive(state) || windowsAreActive(state.windows) || state.overallStatus === "checking") {
+    return "updating";
+  }
+  return "up_to_date";
+}
+
+export function trayIconFor(status: OverallStatus): string {
+  switch (status) {
+    case "updating":
+    case "checking":
+      return publicAsset("tela/emblem-synchronizing.svg");
+    default:
+      return publicAsset("tela/emblem-default.svg");
+  }
+}
+
+export function heroIconFor(status: OverallStatus): string {
+  switch (status) {
+    case "updating":
+    case "checking":
+      return publicAsset("tela/emblem-downloads.svg");
+    default:
+      return publicAsset("tela/emblem-default.svg");
+  }
+}
+
+export function shortName(name: string): string {
+  const stripped = name.replace(/^Google /, "").replace(/^Mozilla /, "").replace(/^Microsoft /, "");
+  if (stripped === "Visual Studio Code") return "VS Code";
+  if (stripped === "VLC media player") return "VLC";
+  return stripped;
+}
+
+export function todayLabel(count: number): string | null {
+  if (count <= 0) return null;
+  return count === 1 ? t("updatedTodayOne") : t("updatedToday", { n: count });
+}
+
+export function windowsPhrase(windows: WindowsUpdateState | null | undefined): string {
+  if (!windows || windows.failed) return t("upToDate");
+  if (windows.status === "updating" || windows.status === "checking") return windows.title || t("windowsSecurity");
+  if (windows.status === "restart_tonight") return t("restartTonight");
+  if (windows.status === "deferred") return t("deferredOneDay");
+  return t("upToDate");
+}
+
+export function isResting(state: UpdateState | null): boolean {
+  if (!state) return false;
+  if (appsAreActive(state) || windowsAreActive(state.windows)) return false;
+  const windows = state.windows;
+  if (windows && !windows.failed && (windows.status === "restart_tonight" || windows.status === "deferred")) {
+    return false;
+  }
+  return true;
+}
+
+export function containsBannedUiCopy(text: string): boolean {
+  return (
+    /\bKB\d{6,}\b/i.test(text) ||
+    /\bthis week\b/i.test(text) ||
+    /\bManaged by IT\b/i.test(text) ||
+    /\bWAU\b/.test(text) ||
+    /\b\d+\.\d+\.\d+/.test(text)
+  );
+}
+
+export const SCENARIO_IDS: ScenarioId[] = [
+  "both-updating",
+  "apps-restart",
+  "deferred",
+  "silent-failure",
+  "uptodate",
+];
+
+export function resolveTheme(mode: ThemeMode): "dark" | "light" {
+  if (mode === "dark" || mode === "light") return mode;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+export function defaultedSettings(settings?: UnifiedSettings): UnifiedSettings {
+  return {
+    appsSchedule: settings?.appsSchedule ?? "Automatic",
+    checkFrequency: settings?.checkFrequency ?? "Daily",
+    quietHours: settings?.quietHours ?? "08:00-18:00",
+    restartMode: settings?.restartMode ?? "Tonight",
+    deferUpdates: settings?.deferUpdates ?? "Off",
+    appEngine: settings?.appEngine ?? "Auto",
+    autoStart: settings?.autoStart ?? true,
+  };
+}

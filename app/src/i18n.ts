@@ -1,0 +1,53 @@
+export const copy = {
+  upToDate: "Up to date",
+  apps: "Apps",
+  windows: "Windows",
+  settings: "Settings",
+  schedule: "Schedule",
+  automatic: "Automatic",
+  daily: "Daily",
+  weekly: "Weekly",
+  manual: "Manual",
+  checkFrequency: "Check frequency",
+  quietHours: "Quiet hours",
+  quietDay: "08:00–18:00",
+  quietLong: "07:00–22:00",
+  alwaysAsk: "Always ask",
+  restarts: "Restarts",
+  tonight: "Tonight",
+  askMe: "Ask me",
+  deferUpdates: "Defer updates",
+  off: "Off",
+  oneDay: "1 day",
+  restartTonight: "Restart tonight",
+  deferredOneDay: "Deferred 1 day",
+  resume: "Resume",
+  restartNow: "Restart now",
+  windowsSecurity: "Windows security",
+  updatedToday: "{n} today",
+  updatedTodayOne: "1 today",
+  checkNow: "Check now",
+  percent: "{n}%",
+  installing: "Installing",
+  demoBar: "Preview",
+  demoBoth: "Both updating",
+  demoRestart: "Apps + Restart tonight",
+  demoDeferred: "Deferred 1 day",
+  demoSilent: "Silent failure",
+  demoClean: "Up to date",
+  themeLight: "Light",
+  themeDark: "Dark",
+  back: "Back",
+} as const;
+
+export type MessageKey = keyof typeof copy;
+
+export function t(key: MessageKey, vars?: Record<string, string | number>): string {
+  let text: string = copy[key];
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      text = text.replaceAll(`{${k}}`, String(v));
+    }
+  }
+  return text;
+}

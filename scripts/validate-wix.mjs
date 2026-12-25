@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const wxsPath = join(root, "app/src-tauri/wix/main.wxs");
+const xml = readFileSync(wxsPath, "utf8");
+
+const required = [
+  'Id="APPENGINE"',
+  'Value="Auto"',
+  'Id="CHECKFREQUENCY"',
+  'Value="Daily"',
+  'Id="QUIETHOURS"',
+  'Value="08:00-18:00"',
+  'Id="RESTARTMODE"',
+  'Value="Tonight"',
+  'Id="AUTOSTART"',
+  'Value="1"',
+  "Initialize-UpdateDock.ps1",
+  'Execute="deferred"',
+  'Impersonate="no"',
+  'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE',
+  "{{product_name}}",
+  "{{resources}}",
+];
+
+let failed = false;
+for (const token of required) {
+  if (!xml.includes(token)) {
+    console.error("FAIL: missing", token);
+    failed = true;
+  } else {
+    console.log("OK:", token);
+  }
+}
+
+const opens = (xml.match(/<Wix[\s>]/g) || []).length;
+const closes = (xml.match(/<\/Wix>/g) || []).length;
+if (opens !== 1 || closes !== 1) {
+  console.error("FAIL: expected a single Wix root");
+  failed = true;
+} else {
+  console.log("OK: Wix root");
+}
+
+if (!xml.includes('Id="InitializeUpdateDock"') || !xml.includes('Id="CleanupUpdateDock"')) {
+  console.error("FAIL: missing deferred custom actions");
+  failed = true;
+}
+
+if (failed) process.exit(1);
+console.log("WiX template looks complete.");

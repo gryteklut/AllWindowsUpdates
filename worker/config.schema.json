@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://updatedock.local/schemas/config.schema.json",
+  "title": "UpdateDock configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "branding", "schedule", "policy"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "branding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["appName", "orgName", "orgBadge", "accentColor"],
+      "properties": {
+        "appName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "orgName": { "type": "string", "maxLength": 64 },
+        "orgBadge": { "type": "string", "maxLength": 32 },
+        "accentColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+      }
+    },
+    "schedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["intervalHours", "runAtStartup", "quietHours"],
+      "properties": {
+        "intervalHours": { "type": "integer", "minimum": 1, "maximum": 168 },
+        "runAtStartup": { "type": "boolean" },
+        "quietHours": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "start", "end"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "start": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$" },
+            "end": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$" }
+          }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "allowlist", "blocklist", "autoUpdate", "deferralMinutes", "maxDeferralCount", "killRunningApps"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["allowlist", "blocklist"] },
+        "allowlist": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "blocklist": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "autoUpdate": { "type": "boolean" },
+        "deferralMinutes": { "type": "integer", "minimum": 15, "maximum": 1440 },
+        "maxDeferralCount": { "type": "integer", "minimum": 0, "maximum": 20 },
+        "hiddenDeferral": {
+          "type": "boolean",
+          "description": "When true, open apps are deferred silently and the flyout stays quiet."
+        },
+        "killRunningApps": {
+          "type": "boolean",
+          "description": "Must remain false. UpdateDock never terminates user processes."
+        }
+      }
+    },
+    "ui": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "language": { "type": "string", "enum": ["en"] },
+        "theme": { "type": "string", "enum": ["system", "dark", "light"] }
+      }
+    },
+    "managedBy": { "type": "string" },
+    "engine": { "type": "string", "enum": ["wau", "standalone"] },
+    "silenceWauToasts": { "type": "boolean" },
+    "centralConfigUrl": { "type": ["string", "null"] },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["appsSchedule", "checkFrequency", "quietHours", "restartMode", "deferUpdates"],
+      "properties": {
+        "appsSchedule": { "type": "string", "enum": ["Automatic", "Daily", "Manual"] },
+        "checkFrequency": { "type": "string", "enum": ["Daily", "Weekly", "Manual"] },
+        "quietHours": { "type": "string", "enum": ["08:00-18:00", "07:00-22:00", "AlwaysAsk"] },
+        "restartMode": { "type": "string", "enum": ["Tonight", "AskMe", "Automatic"] },
+        "deferUpdates": { "type": "string", "enum": ["Off", "1day"] },
+        "appEngine": { "type": "string", "enum": ["Auto", "WAU", "Standalone"] },
+        "autoStart": { "type": "boolean" }
+      }
+    }
+  }
+}

@@ -1,0 +1,142 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    MSI deferred SYSTEM custom action. Creates ProgramData, ACLs, upgrade-safe config,
+    a unified SYSTEM scheduled task, and optional tray autostart.
+#>
+[CmdletBinding()]
+param(
+    [string]$InstallRoot = $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'UpdateDock' } else { 'C:\Program Files\UpdateDock' }),
+    [string]$DataRoot = 'C:\ProgramData\UpdateDock',
+    [ValidateSet('Auto', 'WAU', 'Standalone')]
+    [string]$AppEngine = 'Auto',
+    [ValidateSet('Daily', 'Weekly', 'Manual')]
+    [string]$CheckFrequency = 'Daily',
+    [ValidateSet('08:00-18:00', '07:00-22:00', 'AlwaysAsk')]
+    [string]$QuietHours = '08:00-18:00',
+    [ValidateSet('Tonight', 'AskMe', 'Automatic')]
+    [string]$RestartMode = 'Tonight',
+    [ValidateSet('1', '0')]
+    [string]$AutoStart = '1',
+    [switch]$Uninstall,
+    [switch]$SkipTask
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$modulePath = Join-Path $PSScriptRoot 'UpdateDock.Common.psm1'
+if (-not (Test-Path -LiteralPath $modulePath)) {
+    $modulePath = Join-Path (Join-Path $InstallRoot 'worker') 'UpdateDock.Common.psm1'
+}
+Import-Module $modulePath -Force
+
+$taskName = 'UpdateDock-Worker'
+$uiTask = 'UpdateDock-Tray'
+
+function Set-UpdateDockAcl {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [switch]$UsersWrite
+    )
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    try {
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        $system = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'
+        $admins = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
+        $users  = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'
+        $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+        $prop = [System.Security.AccessControl.PropagationFlags]::None
+        $allow = [System.Security.AccessControl.AccessControlType]::Allow
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($system, 'FullControl', $inherit, $prop, $allow)))
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($admins, 'FullControl', $inherit, $prop, $allow)))
+        if ($UsersWrite) {
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($users, 'Modify', $inherit, $prop, $allow)))
+        } else {
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($users, 'ReadAndExecute', $inherit, $prop, $allow)))
+        }
+        Set-Acl -LiteralPath $Path -AclObject $acl
+    } catch {
+        # Tests on non-Windows or restricted hosts skip ACL changes.
+    }
+}
+
+if ($Uninstall) {
+    foreach ($name in @($taskName, $uiTask)) {
+        try {
+            Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
+        } catch {}
+    }
+    if (Test-Path -LiteralPath $DataRoot) {
+        Remove-Item -LiteralPath $DataRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    exit 0
+}
+
+$paths = Initialize-UpdateDockDirectories -Root $DataRoot
+Set-UpdateDockAcl -Path $paths.Root
+Set-UpdateDockAcl -Path $paths.Logs
+Set-UpdateDockAcl -Path $paths.Signals -UsersWrite
+
+$configDest = $paths.Config
+if (-not (Test-Path -LiteralPath $configDest)) {
+    $cfg = Get-UpdateDockDefaultConfig
+    $quietStart = '08:00'
+    $quietEnd = '18:00'
+    $quietEnabled = $true
+    if ($QuietHours -eq '07:00-22:00') { $quietStart = '07:00'; $quietEnd = '22:00' }
+    if ($QuietHours -eq 'AlwaysAsk') { $quietEnabled = $false }
+    $interval = 24
+    if ($CheckFrequency -eq 'Weekly') { $interval = 168 }
+    if ($CheckFrequency -eq 'Manual') { $interval = 168 }
+    $cfg | Add-Member -NotePropertyName settings -NotePropertyValue ([pscustomobject]@{
+        appsSchedule    = 'Automatic'
+        checkFrequency  = $CheckFrequency
+        quietHours      = $QuietHours
+        restartMode     = $RestartMode
+        deferUpdates    = 'Off'
+        appEngine       = $AppEngine
+        autoStart       = ($AutoStart -eq '1')
+    }) -Force
+    if ($cfg.schedule) {
+        $cfg.schedule.intervalHours = $interval
+        $cfg.schedule.quietHours.enabled = $quietEnabled
+        $cfg.schedule.quietHours.start = $quietStart
+        $cfg.schedule.quietHours.end = $quietEnd
+        $cfg.schedule.runAtStartup = ($AutoStart -eq '1')
+    }
+    Write-UpdateDockAtomicJson -Path $configDest -Object $cfg
+}
+
+if (-not $SkipTask) {
+    $pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $worker = Join-Path $InstallRoot 'worker\UpdateDock.Worker.ps1'
+    if (-not (Test-Path -LiteralPath $worker)) {
+        $worker = Join-Path $PSScriptRoot 'UpdateDock.Worker.ps1'
+    }
+    $arg = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$worker`""
+    $action = New-ScheduledTaskAction -Execute $pwsh -Argument $arg
+    $startup = New-ScheduledTaskTrigger -AtStartup
+    $hours = 24
+    if ($CheckFrequency -eq 'Weekly') { $hours = 168 }
+    $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).Date.AddMinutes(5) -RepetitionInterval (New-TimeSpan -Hours $hours) -RepetitionDuration ([TimeSpan]::MaxValue)
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $taskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($startup, $repeat) -Principal $principal -Settings $taskSettings -Force | Out-Null
+
+    if ($AutoStart -eq '1') {
+        $desktopExe = Join-Path $InstallRoot 'UpdateDock.exe'
+        if (-not (Test-Path -LiteralPath $desktopExe)) {
+            $desktopExe = Join-Path $InstallRoot 'updatedock.exe'
+        }
+        if (Test-Path -LiteralPath $desktopExe) {
+            $uiAction = New-ScheduledTaskAction -Execute $desktopExe
+            $uiTrigger = New-ScheduledTaskTrigger -AtLogOn
+            $uiPrincipal = New-ScheduledTaskPrincipal -GroupId 'Users' -RunLevel Limited
+            Register-ScheduledTask -TaskName $uiTask -Action $uiAction -Trigger $uiTrigger -Principal $uiPrincipal -Force | Out-Null
+        }
+    }
+}
+
+exit 0
