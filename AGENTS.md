@@ -1,0 +1,110 @@
+# AGENTS.md
+
+Internal notes for people and coding agents working on UpdateDock Unified. Public install and license copy lives in `README.md`.
+
+## Architecture
+
+One Windows 11 tray flyout covers **Apps** and **Windows**.
+
+| Layer | Path | Role |
+| --- | --- | --- |
+| Flyout | `app/` | Tauri v2 + React. Native tray popover, plus a Vite browser preview of the same UI. |
+| Rust shell | `app/src-tauri/` | Tray, flyout glass, state merge, WAU detection (`app/src-tauri/src/wau.rs`), Windows Update state (`app/src-tauri/src/windows.rs`). |
+| Apps engine | `worker/` + `wau-mod/` | Prefer Winget-AutoUpdate when present (`updates.log`, Policies/local registry, `WAU_ListPath`). Leave `excluded_apps.txt` untouched. Silence native WAU toasts. Otherwise run the standalone Winget `SYSTEM` worker. |
+| Windows engine | `worker/WindowsUpdate.ps1` | Windows Update Agent COM, `RebootRequired` / `RebootPending`, `PauseUpdatesExpiryTime` (+24h for Defer 1 day), Active Hours. |
+| Setup | `worker/Initialize-UpdateDock.ps1` | MSI deferred `SYSTEM` action. Creates `C:\ProgramData\UpdateDock` with ACLs, writes upgrade-safe `config.json`, registers the unified `SYSTEM` task, and cleans up on uninstall. |
+| Installer | `app/src-tauri/wix/main.wxs` | WiX fragment used by Tauri (`bundle.windows.wix.template`). |
+
+Runtime files: `C:\ProgramData\UpdateDock\state.json`, `windows-state.json`, `config.json`, `logs\`, `signals\`.
+
+## UX and design (non-negotiable)
+
+- Feel like built-in Windows 11. Everyday users, not IT consoles.
+- English-only UI.
+- Zero tech jargon in the flyout or tray: no KB numbers, app versions, `this week`, `Managed by IT`, WAU, or package IDs.
+- Hide failures completely from the flyout and tray icon. Log them on disk only. Never show red badges or error codes.
+- Default Windows restart is quiet **Tonight** (outside active hours). No nagging at the end of updates.
+- Open apps are deferred silently. Never kill processes. Never prompt the user to close them.
+- **Defer 1 day** pauses Windows updates. **Resume** appears on hover (always visible on touch). Check now must not cancel a deferral. A pending restart stays **Restart tonight** even if deferral is turned on.
+- **Restart now** appears in Settings only while a Windows restart is pending.
+
+Visual DNA (`impeccable/distill` + native Windows 11):
+
+- 268px wide, auto-height. Resting state is a **268×48** bar: check, `Up to date`, optional `2 today`, refresh, gear.
+- Active or expanded: split **Apps** then **Windows** in the same card.
+- Acrylic/Mica frosted glass, 8px corners, 1px inner highlight, no divider lines.
+- Type: `"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`. Sizes 13px / 11.5px. Weights 400 / 500. `tabular-nums`.
+- Accent `#60CDFF` (dark) / `#0067C0` (light) on 4px progress bars with shimmer or indeterminate sweep.
+- Follow OS Dark/Light. Browser preview has a Light/Dark pill.
+- Tela marks: `emblem-default`, `emblem-downloads`, `emblem-synchronizing`, `emblem-warning`. Keep `LICENSES/Tela-GPL-3.0.txt`.
+
+Modern Web Guidance:
+
+- `linear()` springs `--spring-flyout` and `--spring-check`, with `ease-out` declared first.
+- Apply springs only to `scale` / `translate`, never `opacity`.
+- `:root { interpolate-size: allow-keywords; }` and `block-size: 0 → auto` for drawers. Keep `aria-expanded` and `hidden` in sync.
+- `@starting-style` plus `transition-behavior: allow-discrete` for flyout entry/exit.
+- WCAG AA contrast, 2px `focus-visible` rings, `aria-live="polite"`, Escape closes the flyout, `prefers-reduced-motion` respected.
+
+Settings (gear):
+
+- Apps: Schedule — Automatic · Daily · Manual
+- Windows: Check frequency — Daily · Weekly · Manual
+- Quiet hours — 08:00–18:00 · 07:00–22:00 · Always ask
+- Restarts — Tonight · Ask me · Automatic
+- Defer updates — Off · 1 day
+
+## WiX MSI fragment
+
+`app/src-tauri/wix/main.wxs` extends the Tauri v2 template.
+
+Public properties (Secure):
+
+- `APPENGINE` = `Auto` \| `WAU` \| `Standalone` (default `Auto`)
+- `CHECKFREQUENCY` = `Daily` \| `Weekly` \| `Manual` (default `Daily`)
+- `QUIETHOURS` = `08:00-18:00` \| `07:00-22:00` \| `AlwaysAsk` (default `08:00-18:00`)
+- `RESTARTMODE` = `Tonight` \| `AskMe` \| `Automatic` (default `Tonight`)
+- `AUTOSTART` = `1` \| `0` (default `1`)
+
+Deferred custom actions, `Impersonate="no"`:
+
+- Install/upgrade: `InitializeUpdateDock` runs `worker\Initialize-UpdateDock.ps1` with the public properties.
+- Uninstall: `CleanupUpdateDock` when `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`.
+
+Validate with `node scripts/validate-wix.mjs`. Bundle with `npm run tauri build -- --bundles msi` from `app/` on Windows.
+
+## Build and test
+
+```bash
+node scripts/validate-schemas.mjs
+node scripts/validate-wix.mjs
+
+cd app
+npm test
+npm run build
+
+cd src-tauri
+cargo check
+cargo test
+```
+
+Pester (PowerShell 5.1+ / pwsh):
+
+```powershell
+Invoke-Pester -Path worker/tests
+Invoke-Pester -Path wau-mod/tests
+```
+
+Windows CI: `.github/workflows/windows-ci.yml` on `windows-latest` runs schema + WiX validation, `npm test`, `npm run build`, `cargo check`, `cargo test`, Pester, and the MSI bundle.
+
+Browser preview:
+
+```bash
+cd app
+npm install
+npm run dev
+```
+
+Preview pills: Both updating, Apps + Restart tonight, Deferred 1 day, Silent failure, Up to date, Light/Dark.
+
+Do not push this project to GitHub unless asked. Do not republish the web preview for docs-only changes.
