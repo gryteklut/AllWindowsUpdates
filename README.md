@@ -33,3 +33,5 @@ msiexec /i UpdateDock.msi /qn APPENGINE=Auto CHECKFREQUENCY=Daily QUIETHOURS=08:
 UpdateDock application code is MIT-licensed. See [`LICENSE`](LICENSE).
 
 Tray and status icons come from the **Tela** icon theme, licensed under the GNU General Public License v3.0. The full license text is in [`LICENSES/Tela-GPL-3.0.txt`](LICENSES/Tela-GPL-3.0.txt). Upstream: [vinceliuice/Tela-icon-theme](https://github.com/vinceliuice/Tela-icon-theme).
+
+Refresh, Settings, and Back icons come from **Microsoft Fluent UI System Icons**, licensed under the MIT License. The full license text is in [`LICENSES/FluentUI-MIT.txt`](LICENSES/FluentUI-MIT.txt). Upstream: [microsoft/fluentui-system-icons](https://github.com/microsoft/fluentui-system-icons).

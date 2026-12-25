@@ -30,13 +30,14 @@ Runtime files: `C:\ProgramData\UpdateDock\state.json`, `windows-state.json`, `co
 
 Visual DNA (`impeccable/distill` + native Windows 11):
 
-- 268px wide, auto-height. Resting state is a **268×48** bar: check, `Up to date`, optional `2 today`, refresh, gear.
+- 268px wide, auto-height. Resting state is a **268×48** bar: Tela check, `Up to date`, Fluent refresh, Fluent gear. No `X today` count in the header.
 - Active or expanded: split **Apps** then **Windows** in the same card.
 - Acrylic/Mica frosted glass, 8px corners, 1px inner highlight, no divider lines.
 - Type: `"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`. Sizes 13px / 11.5px. Weights 400 / 500. `tabular-nums`.
 - Accent `#60CDFF` (dark) / `#0067C0` (light) on 4px progress bars with shimmer or indeterminate sweep.
 - Follow OS Dark/Light. Browser preview has a Light/Dark pill.
 - Tela marks: `emblem-default`, `emblem-downloads`, `emblem-synchronizing`, `emblem-warning`. Keep `LICENSES/Tela-GPL-3.0.txt`.
+- Header actions use Microsoft Fluent UI System Icons (MIT): `ic_fluent_arrow_sync_20_regular`, `ic_fluent_settings_20_regular`, `ic_fluent_arrow_left_20_regular`. Keep `LICENSES/FluentUI-MIT.txt`.
 
 Modern Web Guidance:
 

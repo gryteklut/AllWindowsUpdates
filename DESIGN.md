@@ -24,9 +24,9 @@ Progress bars are 4px tall with a 4px radius. Installing uses a liquid shimmer; 
 
 ## States
 
-- Resting: check mark, “Up to date”, optional “2 today”, refresh, gear.
+- Resting: Tela check, “Up to date”, Fluent refresh, Fluent gear. The header has no today count.
 - Split: **Apps** then **Windows** in the same glass card.
-- Settings: gear opens everyday choices inside the same 268px flyout.
+- Settings: Fluent gear opens everyday choices inside the same 268px flyout. Fluent back returns to the flyout.
 - Failures never change the tray icon or flyout copy.
 
 ## Motion

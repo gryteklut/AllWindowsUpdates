@@ -11,6 +11,7 @@ import {
 import { defaultConfig, defaultSettings } from "./config";
 import { t } from "./i18n";
 import { isTauriRuntime, MockUnifiedEngine } from "./mock/engine";
+import { BackIcon, GearIcon, RefreshIcon } from "./icons";
 import { prefersReducedMotion, useDrawer } from "./motion";
 import {
   defaultedSettings,
@@ -18,10 +19,7 @@ import {
   isResting,
   resolveTheme,
   shortName,
-  todayLabel,
   trayIconFor,
-  updatedTodayCount,
-  updatedTodayItems,
   userFacingStatus,
   visibleQueue,
   windowsPhrase,
@@ -45,7 +43,6 @@ function readQuery(): {
   theme: ThemeMode | null;
   freeze: boolean;
   flyout: boolean | null;
-  expand: boolean;
   settings: boolean;
 } {
   const q = new URLSearchParams(window.location.search);
@@ -55,37 +52,12 @@ function readQuery(): {
     theme: q.get("theme") as ThemeMode | null,
     freeze: q.get("freeze") === "1",
     flyout: flyoutRaw == null ? null : flyoutRaw !== "0",
-    expand: q.get("expand") === "1",
     settings: q.get("settings") === "1",
   };
 }
 
 function taskbarClock(): string {
   return new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-}
-
-function RefreshIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M13.2 8A5.2 5.2 0 1 1 11.4 4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      <path d="M11.2 2.4v2.8H14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function GearIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M6.4 1.8h3.2l.3 1.5 1.4.6 1.3-.8 1.6 1.6-.8 1.3.6 1.4 1.5.3v3.2l-1.5.3-.6 1.4.8 1.3-1.6 1.6-1.3-.8-1.4.6-.3 1.5H6.4l-.3-1.5-1.4-.6-1.3.8L1.8 12.7l.8-1.3-.6-1.4L.5 9.7V6.5l1.5-.3.6-1.4-.8-1.3L3.4 1.9l1.3.8 1.4-.6.3-1.5Z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-      <circle cx="8" cy="8" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.2" />
-    </svg>
-  );
 }
 
 function CheckDraw() {
@@ -107,9 +79,7 @@ export default function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>(query.theme ?? (native ? "system" : "dark"));
   const [flyoutOpen, setFlyoutOpen] = useState(native ? false : (query.flyout ?? true));
   const closeTimerRef = useRef<number | null>(null);
-  const [todayOpen, setTodayOpen] = useState(query.expand);
   const [settingsOpen, setSettingsOpen] = useState(query.settings);
-  const todayDrawer = useDrawer(todayOpen, query.freeze);
   const settingsDrawer = useDrawer(settingsOpen, query.freeze);
   const [clock, setClock] = useState(taskbarClock);
   const [refreshSpin, setRefreshSpin] = useState(false);
@@ -144,15 +114,11 @@ export default function App() {
         setSettingsOpen(false);
         return;
       }
-      if (todayOpen) {
-        setTodayOpen(false);
-        return;
-      }
       closeFlyout();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [settingsOpen, todayOpen, native]);
+  }, [settingsOpen, native]);
 
   useEffect(() => {
     let unsub = () => undefined as void;
@@ -202,7 +168,7 @@ export default function App() {
     const observer = new ResizeObserver(sync);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [native, state, todayOpen, settingsOpen]);
+  }, [native, state, settingsOpen]);
 
   useEffect(() => {
     if (!flyoutOpen || !flyoutRef.current) return;
@@ -223,8 +189,6 @@ export default function App() {
 
   const shownQueue = visibleQueue(state?.queue ?? []);
   const status = userFacingStatus(state);
-  const todayCount = updatedTodayCount(state);
-  const todayItems = updatedTodayItems(state);
   const resting = isResting(state) && !settingsDrawer.present;
   const split = !isResting(state) && !settingsOpen;
   const appliedTheme = resolveTheme(themeMode);
@@ -238,7 +202,6 @@ export default function App() {
   function applyScenario(id: ScenarioId) {
     engineRef.current?.applyScenario(id);
     openFlyout();
-    setTodayOpen(false);
     setSettingsOpen(false);
   }
 
@@ -279,8 +242,6 @@ export default function App() {
     void act({ type: "save_settings", settings: next });
   }
 
-  const todayText = todayLabel(todayCount);
-
   const flyout = (
     <section
       className={`flyout${resting ? " calm" : ""}${query.freeze ? " still" : ""}`}
@@ -299,8 +260,8 @@ export default function App() {
         {settingsDrawer.present ? (
           <div className={`pane-swap${query.freeze ? " still" : ""}`}>
             <header className="flyout-header">
-              <button className="text-btn back-btn" onClick={() => setSettingsOpen(false)}>
-                {t("back")}
+              <button className="icon-btn back-btn" onClick={() => setSettingsOpen(false)} aria-label={t("back")} title={t("back")}>
+                <BackIcon />
               </button>
               <div className="header-phrase">{t("settings")}</div>
             </header>
@@ -325,16 +286,6 @@ export default function App() {
               <div className="header-phrase" aria-live="polite">
                 {isResting(state) ? t("upToDate") : ""}
               </div>
-              {todayText && (
-                <button
-                  className="today-btn"
-                  aria-expanded={todayOpen}
-                  aria-controls="today-drawer"
-                  onClick={() => setTodayOpen((open) => !open)}
-                >
-                  {todayText}
-                </button>
-              )}
               <button
                 className={`icon-btn${refreshSpin ? " spinning" : ""}`}
                 onClick={() => {
@@ -351,7 +302,6 @@ export default function App() {
                 className="icon-btn"
                 onClick={() => {
                   setSettingsOpen(true);
-                  setTodayOpen(false);
                 }}
                 aria-label={t("settings")}
                 title={t("settings")}
@@ -381,19 +331,6 @@ export default function App() {
                 </section>
               </div>
             )}
-
-            <div
-              id="today-drawer"
-              className={`drawer today-pane${todayDrawer.expanded ? " open" : ""}${query.freeze ? " still" : ""}`}
-              hidden={todayDrawer.hidden}
-              onTransitionEnd={todayDrawer.onTransitionEnd}
-            >
-              {todayItems.map((item) => (
-                <div key={item.id} className="today-row">
-                  <span className="app-name">{shortName(item.name)}</span>
-                </div>
-              ))}
-            </div>
           </div>
         )}
       </div>

@@ -6,9 +6,7 @@ import {
   isResting,
   publicAsset,
   shortName,
-  todayLabel,
   trayIconFor,
-  updatedTodayCount,
   userFacingStatus,
   visibleHistory,
   visibleQueue,
@@ -21,6 +19,7 @@ describe("i18n", () => {
     expect(copy.restartTonight).toBe("Restart tonight");
     expect(copy.deferredOneDay).toBe("Deferred 1 day");
     expect(containsBannedUiCopy(Object.values(copy).join(" "))).toBe(false);
+    expect(Object.values(copy).join(" ")).not.toMatch(/\btoday\b/i);
   });
 });
 
@@ -58,11 +57,10 @@ describe("status", () => {
     expect(isResting(state)).toBe(true);
   });
 
-  it("counts only today's successful app updates", () => {
+  it("keeps successful history off the resting flyout copy", () => {
     const state = scenarioState("uptodate");
-    expect(updatedTodayCount(state)).toBe(2);
-    expect(todayLabel(2)).toBe("2 today");
     expect(visibleHistory(state.history).map((item) => shortName(item.name))).toEqual(["7-Zip", "Notepad++"]);
+    expect(isResting(state)).toBe(true);
   });
 });
 

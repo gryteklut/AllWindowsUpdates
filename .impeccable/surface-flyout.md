@@ -10,7 +10,7 @@ OWN-WORLD: Native Windows 11 frosted glass, Segoe UI Variable, 8px corners, 1px 
 
 STORY: The person sees whether the PC is current, watches a quiet progress line if something is installing, and otherwise leaves it alone. Settings stay behind a gear.
 
-FIRST VIEWPORT: Resting state is a 268×48 frosted bar: check mark, “Up to date”, optional “2 today”, refresh, gear. Active state splits the same card into Apps then Windows. Preview sits on a Bloom wallpaper above a Windows 11 taskbar with scenario pills.
+FIRST VIEWPORT: Resting state is a 268×48 frosted bar: Tela check, “Up to date”, Fluent refresh, Fluent gear. No today count. Active state splits the same card into Apps then Windows. Preview sits on a Bloom wallpaper above a Windows 11 taskbar with scenario pills.
 
 FORM: Brief-pinned Windows 11 native flyout. Seed: pinned, not rolled.
 

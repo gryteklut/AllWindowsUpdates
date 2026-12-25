@@ -25,3 +25,7 @@ SOFTWARE.
 The Tela status and tray icons in assets/tela/ and app/public/tela/ are
 licensed separately under the GNU General Public License v3.0.
 See LICENSES/Tela-GPL-3.0.txt.
+
+The Fluent UI System Icons used for Refresh, Settings, and Back in
+app/src/assets/fluent/ and app/src/icons.tsx are licensed separately
+under the MIT License. See LICENSES/FluentUI-MIT.txt.

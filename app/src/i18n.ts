@@ -24,8 +24,6 @@ export const copy = {
   resume: "Resume",
   restartNow: "Restart now",
   windowsSecurity: "Windows security",
-  updatedToday: "{n} today",
-  updatedTodayOne: "1 today",
   checkNow: "Check now",
   percent: "{n}%",
   installing: "Installing",

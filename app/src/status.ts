@@ -27,20 +27,6 @@ export function visibleQueue(queue: QueueItem[]): QueueItem[] {
   return queue.filter((item) => item.status !== "failed" && item.status !== "waiting_for_close");
 }
 
-export function todayStamp(now = new Date()): string {
-  return now.toISOString().slice(0, 10);
-}
-
-export function updatedTodayItems(state: UpdateState | null, now = new Date()): HistoryItem[] {
-  if (!state) return [];
-  const today = todayStamp(now);
-  return visibleHistory(state.history).filter((item) => item.finishedAt.slice(0, 10) === today);
-}
-
-export function updatedTodayCount(state: UpdateState | null, now = new Date()): number {
-  return updatedTodayItems(state, now).length;
-}
-
 export function appsAreActive(state: Pick<UpdateState, "queue"> | null): boolean {
   if (!state) return false;
   return visibleQueue(state.queue).some(
@@ -90,11 +76,6 @@ export function shortName(name: string): string {
   if (stripped === "Visual Studio Code") return "VS Code";
   if (stripped === "VLC media player") return "VLC";
   return stripped;
-}
-
-export function todayLabel(count: number): string | null {
-  if (count <= 0) return null;
-  return count === 1 ? t("updatedTodayOne") : t("updatedToday", { n: count });
 }
 
 export function windowsPhrase(windows: WindowsUpdateState | null | undefined): string {
