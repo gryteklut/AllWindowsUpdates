@@ -9,6 +9,7 @@ import type {
   UserAction,
   WaitingItem,
   WindowsUpdateState,
+  DeviceUpdateState,
 } from "../types";
 
 function iso(offsetMs = 0): string {
@@ -112,6 +113,91 @@ function firefoxDownloading(progress = 62): QueueItem {
   };
 }
 
+function microsoft365Queued(): QueueItem {
+  return {
+    packageId: "Office.Microsoft365",
+    name: "Microsoft 365",
+    currentVersion: "",
+    availableVersion: "",
+    status: "queued",
+    progress: 0,
+    phase: "queued",
+    bytesPerSecond: null,
+    logFile: "store-office.log",
+    source: "office",
+  };
+}
+
+function microsoft365Downloading(progress = 28): QueueItem {
+  return {
+    ...microsoft365Queued(),
+    status: "downloading",
+    progress,
+    phase: "downloading",
+  };
+}
+
+function dockFirmware(progress = 40): QueueItem {
+  return {
+    packageId: "device.dock-firmware",
+    name: "Dock firmware",
+    currentVersion: "",
+    availableVersion: "",
+    status: "downloading",
+    progress,
+    phase: "downloading",
+    bytesPerSecond: null,
+    logFile: "device-update.log",
+    source: "device",
+  };
+}
+
+function deviceIdle(): DeviceUpdateState {
+  return {
+    vendor: "dell",
+    status: "idle",
+    queue: [],
+    lastCheckAt: iso(-90_000),
+    failed: false,
+    failureLog: null,
+  };
+}
+
+function deviceUpdating(progress = 40): DeviceUpdateState {
+  return {
+    vendor: "dell",
+    status: "updating",
+    queue: [dockFirmware(progress)],
+    lastCheckAt: iso(-20_000),
+    failed: false,
+    failureLog: null,
+  };
+}
+
+function deviceSilentFailure(): DeviceUpdateState {
+  return {
+    vendor: "dell",
+    status: "idle",
+    queue: [
+      {
+        packageId: "device.wifi-driver",
+        name: "Wi-Fi driver",
+        currentVersion: "",
+        availableVersion: "",
+        status: "failed",
+        progress: 100,
+        phase: "failed",
+        bytesPerSecond: null,
+        logFile: "device-update.log",
+        source: "device",
+      },
+    ],
+    lastCheckAt: iso(-40_000),
+    failed: true,
+    failureLog: "Dell Command Update returned 5",
+  };
+}
+
 function vscodeQueued(): QueueItem {
   return {
     packageId: "Microsoft.VisualStudioCode",
@@ -212,6 +298,7 @@ export function scenarioState(id: ScenarioId, settings: UnifiedSettings = defaul
     history: todayHistory(),
     summary: { pending: 0, updating: 0, waiting: 0, updated: 0, failed: 0 },
     windows: windowsIdle(),
+    device: deviceIdle(),
     settings,
   };
 
@@ -219,6 +306,11 @@ export function scenarioState(id: ScenarioId, settings: UnifiedSettings = defaul
     base.queue = [firefoxDownloading(62), vscodeQueued()];
     base.waiting = [chromeWaiting()];
     base.windows = windowsUpdating(48);
+    base.overallStatus = "updating";
+  } else if (id === "all-updating") {
+    base.queue = [firefoxDownloading(62), microsoft365Downloading(28)];
+    base.windows = windowsUpdating(48);
+    base.device = deviceUpdating(40);
     base.overallStatus = "updating";
   } else if (id === "apps-restart") {
     base.queue = [];
@@ -245,6 +337,7 @@ export function scenarioState(id: ScenarioId, settings: UnifiedSettings = defaul
     ];
     base.history = [...failedHistory(), ...todayHistory()];
     base.windows = windowsSilentFailure();
+    base.device = deviceSilentFailure();
     base.overallStatus = "error";
   }
 
@@ -279,7 +372,7 @@ export class MockUnifiedEngine {
     this.state = scenarioState(id, this.state.settings);
     this.seedLogs();
     this.emit();
-    if (id === "both-updating") this.startLiveProgress();
+    if (id === "both-updating" || id === "all-updating") this.startLiveProgress();
   }
 
   startLiveProgress() {
@@ -300,12 +393,14 @@ export class MockUnifiedEngine {
   }
 
   runUpdate() {
-    this.applyScenario("both-updating");
+    const all = this.state.device?.status === "updating" || this.state.queue.some((item) => item.source === "office");
+    this.applyScenario(all ? "all-updating" : "both-updating");
     this.state = withDerived({
       ...this.state,
-      queue: [firefoxDownloading(8), vscodeQueued()],
-      waiting: [chromeWaiting()],
+      queue: all ? [firefoxDownloading(8), microsoft365Downloading(8)] : [firefoxDownloading(8), vscodeQueued()],
+      waiting: all ? [] : [chromeWaiting()],
       windows: windowsUpdating(6),
+      device: all ? deviceUpdating(12) : deviceIdle(),
       overallStatus: "updating",
     });
     this.emit();
@@ -329,7 +424,17 @@ export class MockUnifiedEngine {
       return;
     }
     if (action.type === "save_settings" && action.settings) {
-      this.state = withDerived({ ...this.state, settings: action.settings });
+      const include = action.settings.includeStoreOffice ?? "On";
+      const drivers = action.settings.driversFirmware ?? "Automatic";
+      const settings = {
+        ...action.settings,
+        includeStoreOffice: include,
+        driversFirmware: drivers,
+        updateStore: include === "On",
+        updateOffice: include === "On",
+        updateDrivers: drivers === "Automatic",
+      };
+      this.state = withDerived({ ...this.state, settings });
       const windowsBusy =
         this.state.windows.status === "updating" || this.state.windows.status === "restart_tonight";
       if (action.settings.deferUpdates === "1day" && !windowsBusy) {
@@ -368,6 +473,10 @@ export class MockUnifiedEngine {
   private tick() {
     const queue = this.state.queue.map((item) => ({ ...item }));
     let windows = { ...this.state.windows };
+    let device = {
+      ...this.state.device,
+      queue: (this.state.device?.queue ?? []).map((item) => ({ ...item })),
+    };
     if (windows.status === "updating" && !windows.failed) {
       windows.progress = Math.min(100, windows.progress + 2 + Math.random() * 3);
       if (windows.progress >= 100) {
@@ -376,11 +485,27 @@ export class MockUnifiedEngine {
         windows.phase = windows.progress > 70 ? "installing" : "downloading";
       }
     }
+    if (device.status === "updating" && !device.failed && device.queue[0]) {
+      const item = device.queue[0];
+      item.progress = Math.min(100, item.progress + 2 + Math.random() * 3);
+      item.status = item.progress > 70 ? "installing" : "downloading";
+      item.phase = item.status;
+      if (item.progress >= 100) {
+        device = deviceIdle();
+      }
+    }
+
+    for (const item of queue) {
+      if (item.status !== "downloading") continue;
+      const currentBusy = queue.find((q) => q.status === "downloading" || q.status === "installing");
+      if (item === currentBusy) continue;
+      item.progress = Math.min(96, item.progress + 2 + Math.random() * 3);
+    }
 
     const current = queue.find((q) => q.status === "downloading" || q.status === "installing");
     if (!current) {
       if (queue.some((q) => q.status === "completed") || this.finishTimer != null) {
-        this.state = withDerived({ ...this.state, windows });
+        this.state = withDerived({ ...this.state, windows, device });
         this.emit();
         return;
       }
@@ -390,12 +515,18 @@ export class MockUnifiedEngine {
         next.phase = "downloading";
         next.progress = 4;
         this.installTicks = 0;
-        this.state = withDerived({ ...this.state, queue, windows, overallStatus: "updating" });
+        this.state = withDerived({ ...this.state, queue, windows, device, overallStatus: "updating" });
         this.emit();
         return;
       }
-      if (windows.status === "updating") {
-        this.state = withDerived({ ...this.state, queue: [], windows, overallStatus: "updating" });
+      if (windows.status === "updating" || device.status === "updating") {
+        this.state = withDerived({
+          ...this.state,
+          queue: [],
+          windows,
+          device,
+          overallStatus: "updating",
+        });
         this.emit();
         return;
       }
@@ -404,6 +535,7 @@ export class MockUnifiedEngine {
         ...this.state,
         queue: [],
         windows,
+        device: deviceIdle(),
         overallStatus: "up_to_date",
         lastSuccessAt: iso(),
       });
@@ -424,20 +556,20 @@ export class MockUnifiedEngine {
       current.progress = 100;
       this.installTicks += 1;
       if (this.installTicks < 5) {
-        this.state = withDerived({ ...this.state, queue, windows, overallStatus: "updating" });
+        this.state = withDerived({ ...this.state, queue, windows, device, overallStatus: "updating" });
         this.emit();
         return;
       }
       current.status = "completed";
       current.phase = "completed";
-      this.state = withDerived({ ...this.state, queue, windows, overallStatus: "updating" });
+      this.state = withDerived({ ...this.state, queue, windows, device, overallStatus: "updating" });
       this.emit();
       const packageId = current.packageId;
       this.finishTimer = window.setTimeout(() => this.settleCompleted(packageId), 780);
       return;
     }
 
-    this.state = withDerived({ ...this.state, queue, windows, overallStatus: "updating" });
+    this.state = withDerived({ ...this.state, queue, windows, device, overallStatus: "updating" });
     this.emit();
   }
 
@@ -463,16 +595,17 @@ export class MockUnifiedEngine {
     this.installTicks = 0;
     if (rest.length === 0) {
       const windowsBusy = this.state.windows.status === "updating";
-      if (!windowsBusy) this.stop();
+      const deviceBusy = this.state.device?.status === "updating";
+      if (!windowsBusy && !deviceBusy) this.stop();
       this.state = withDerived({
         ...this.state,
         queue: [],
         history: [finished, ...this.state.history],
-        overallStatus: windowsBusy ? "updating" : "up_to_date",
+        overallStatus: windowsBusy || deviceBusy ? "updating" : "up_to_date",
         lastSuccessAt: iso(),
       });
       this.emit();
-      if (windowsBusy) this.startLiveProgress();
+      if (windowsBusy || deviceBusy) this.startLiveProgress();
       return;
     }
     this.state = withDerived({

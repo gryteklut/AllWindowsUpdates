@@ -1,6 +1,6 @@
 # UpdateDock Unified
 
-One Windows 11 tray flyout for app updates and Windows Update.
+One Windows 11 tray flyout for app updates, Microsoft Store, Microsoft 365, Windows Update, and Dell, Lenovo, or HP drivers and firmware.
 
 The flyout stays quiet: everyday language, no failure badges, and a default restart of **Tonight**. Open apps are left running.
 
@@ -21,11 +21,14 @@ Optional public properties:
 | `QUIETHOURS` | `08:00-18:00` · `07:00-22:00` · `AlwaysAsk` | `08:00-18:00` |
 | `RESTARTMODE` | `Tonight` · `AskMe` · `Automatic` | `Tonight` |
 | `AUTOSTART` | `1` · `0` | `1` |
+| `UPDATESTORE` | `1` · `0` | `1` |
+| `UPDATEOFFICE` | `1` · `0` | `1` |
+| `UPDATEDRIVERS` | `1` · `0` | `1` |
 
 Example:
 
 ```powershell
-msiexec /i UpdateDock.msi /qn APPENGINE=Auto CHECKFREQUENCY=Daily QUIETHOURS=08:00-18:00 RESTARTMODE=Tonight AUTOSTART=1
+msiexec /i UpdateDock.msi /qn APPENGINE=Auto CHECKFREQUENCY=Daily QUIETHOURS=08:00-18:00 RESTARTMODE=Tonight AUTOSTART=1 UPDATESTORE=1 UPDATEOFFICE=1 UPDATEDRIVERS=1
 ```
 
 ## License

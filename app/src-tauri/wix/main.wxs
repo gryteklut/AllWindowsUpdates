@@ -43,10 +43,13 @@
         <Property Id="QUIETHOURS" Value="08:00-18:00" Secure="yes" />
         <Property Id="RESTARTMODE" Value="Tonight" Secure="yes" />
         <Property Id="AUTOSTART" Value="1" Secure="yes" />
+        <Property Id="UPDATESTORE" Value="1" Secure="yes" />
+        <Property Id="UPDATEOFFICE" Value="1" Secure="yes" />
+        <Property Id="UPDATEDRIVERS" Value="1" Secure="yes" />
 
         <CustomAction Id="SetInitializeUpdateDock"
                       Property="InitializeUpdateDock"
-                      Value="&quot;[INSTALLDIR]worker\Initialize-UpdateDock.ps1&quot; -InstallRoot &quot;[INSTALLDIR].&quot; -DataRoot &quot;C:\ProgramData\UpdateDock&quot; -AppEngine [APPENGINE] -CheckFrequency [CHECKFREQUENCY] -QuietHours [QUIETHOURS] -RestartMode [RESTARTMODE] -AutoStart [AUTOSTART]" />
+                      Value="&quot;[INSTALLDIR]worker\Initialize-UpdateDock.ps1&quot; -InstallRoot &quot;[INSTALLDIR].&quot; -DataRoot &quot;C:\ProgramData\UpdateDock&quot; -AppEngine [APPENGINE] -CheckFrequency [CHECKFREQUENCY] -QuietHours [QUIETHOURS] -RestartMode [RESTARTMODE] -AutoStart [AUTOSTART] -UpdateStore [UPDATESTORE] -UpdateOffice [UPDATEOFFICE] -UpdateDrivers [UPDATEDRIVERS]" />
         <CustomAction Id="InitializeUpdateDock"
                       Directory="System64Folder"
                       ExeCommand="WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File [CustomActionData]"

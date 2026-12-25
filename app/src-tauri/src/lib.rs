@@ -161,8 +161,15 @@ fn current_state() -> Result<Value, String> {
             state
         }
     };
+    let apps = windows::merge_store_office_queue(apps, windows::read_store_office_state(&data_root()));
     let windows_state = windows::read_windows_state(&data_root());
-    Ok(windows::merge_unified_state(apps, windows_state, current_settings()))
+    let device_state = windows::read_device_state(&data_root());
+    Ok(windows::merge_unified_state(
+        apps,
+        windows_state,
+        device_state,
+        current_settings(),
+    ))
 }
 
 fn emit_state(app: &AppHandle) {
@@ -450,7 +457,7 @@ fn hide_flyout(app: AppHandle) {
 #[tauri::command]
 fn resize_flyout(app: AppHandle, height: u32) {
     if let Some(window) = app.get_webview_window("main") {
-        let clamped = height.clamp(46, 440);
+        let clamped = height.clamp(46, 560);
         let _ = window.set_size(tauri::LogicalSize::new(268.0, clamped as f64));
         position_flyout(&window);
     }
@@ -470,6 +477,8 @@ fn start_watcher(app: AppHandle) -> Result<RecommendedWatcher, String> {
                             || n.eq_ignore_ascii_case("updates.log")
                             || n.eq_ignore_ascii_case("deferrals.json")
                             || n.eq_ignore_ascii_case("windows-state.json")
+                            || n.eq_ignore_ascii_case("device-state.json")
+                            || n.eq_ignore_ascii_case("store-office-state.json")
                             || n.eq_ignore_ascii_case("config.json")
                     })
                     .unwrap_or(false)

@@ -8,6 +8,11 @@ export const defaultSettings: UnifiedSettings = {
   deferUpdates: "Off",
   appEngine: "Auto",
   autoStart: true,
+  includeStoreOffice: "On",
+  driversFirmware: "Automatic",
+  updateStore: true,
+  updateOffice: true,
+  updateDrivers: true,
 };
 
 export const defaultConfig: AppConfig = {

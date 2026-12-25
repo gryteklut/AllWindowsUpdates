@@ -10,6 +10,7 @@ export type HistoryResult = "updated" | "failed" | "skipped" | "deferred";
 export type ThemeMode = "system" | "dark" | "light";
 export type ScenarioId =
   | "both-updating"
+  | "all-updating"
   | "apps-restart"
   | "deferred"
   | "silent-failure"
@@ -21,6 +22,8 @@ export type RestartMode = "Tonight" | "AskMe" | "Automatic";
 export type DeferUpdates = "Off" | "1day";
 export type AppEnginePref = "Auto" | "WAU" | "Standalone";
 export type WindowsStatus = "up_to_date" | "updating" | "restart_tonight" | "deferred" | "checking";
+export type IncludeStoreOffice = "On" | "Off";
+export type DriversFirmware = "Automatic" | "Off";
 
 export interface Branding {
   appName: string;
@@ -67,6 +70,11 @@ export interface UnifiedSettings {
   deferUpdates: DeferUpdates;
   appEngine: AppEnginePref;
   autoStart: boolean;
+  includeStoreOffice: IncludeStoreOffice;
+  driversFirmware: DriversFirmware;
+  updateStore?: boolean;
+  updateOffice?: boolean;
+  updateDrivers?: boolean;
 }
 
 export interface AppConfig {
@@ -93,6 +101,7 @@ export interface QueueItem {
   phase: string;
   bytesPerSecond: number | null;
   logFile: string | null;
+  source?: "winget" | "store" | "office" | "device";
 }
 
 export interface WaitingItem {
@@ -119,6 +128,15 @@ export interface HistoryItem {
   exitCode: number;
   logFile: string | null;
   message: string | null;
+}
+
+export interface DeviceUpdateState {
+  vendor: string;
+  status: "idle" | "updating" | "checking";
+  queue: QueueItem[];
+  lastCheckAt: string | null;
+  failed: boolean;
+  failureLog: string | null;
 }
 
 export interface WindowsUpdateState {
@@ -154,6 +172,7 @@ export interface UpdateState {
     failed: number;
   };
   windows: WindowsUpdateState;
+  device: DeviceUpdateState;
   settings: UnifiedSettings;
 }
 

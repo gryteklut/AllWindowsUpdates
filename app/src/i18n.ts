@@ -2,6 +2,7 @@ export const copy = {
   upToDate: "Up to date",
   apps: "Apps",
   windows: "Windows",
+  device: "Device",
   settings: "Settings",
   schedule: "Schedule",
   automatic: "Automatic",
@@ -29,6 +30,7 @@ export const copy = {
   installing: "Installing",
   demoBar: "Preview",
   demoBoth: "Both updating",
+  demoAll: "All updating",
   demoRestart: "Apps + Restart tonight",
   demoDeferred: "Deferred 1 day",
   demoSilent: "Silent failure",
@@ -36,6 +38,9 @@ export const copy = {
   themeLight: "Light",
   themeDark: "Dark",
   back: "Back",
+  includeStoreOffice: "Include Store & Office",
+  driversFirmware: "Drivers & firmware",
+  on: "On",
 } as const;
 
 export type MessageKey = keyof typeof copy;

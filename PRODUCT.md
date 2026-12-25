@@ -12,15 +12,15 @@ Delegated from the brief: Tauri v2 desktop shell, React + Vite flyout, PowerShel
 
 ## Users
 
-Everyday Windows 11 users who want apps and Windows kept current without learning update tools. They glance at the tray, open a small flyout, and go back to work. IT staff may install the MSI, but they are not the flyout audience.
+Everyday Windows 11 users who want apps, Microsoft Store, Microsoft 365, Windows, and device drivers kept current without learning update tools. They glance at the tray, open a small flyout, and go back to work. IT staff may install the MSI, but they are not the flyout audience.
 
 ## Product Purpose
 
-UpdateDock Unified keeps installed apps and Windows itself up to date from one quiet system-tray flyout. Success is a machine that stays current while the person using it is never asked to interpret failures, codes, or restart decisions they did not need to make.
+UpdateDock Unified keeps installed apps, Store apps, Microsoft 365, Windows, and Dell/Lenovo/HP drivers and firmware up to date from one quiet system-tray flyout. Success is a machine that stays current while the person using it is never asked to interpret failures, codes, or restart decisions they did not need to make.
 
 ## Positioning
 
-One native-feeling Windows 11 flyout that covers both app updates (Winget-AutoUpdate when present, otherwise a standalone Winget worker) and Windows Update, with failures logged on disk and never shown.
+One native-feeling Windows 11 flyout that covers app updates (Winget-AutoUpdate when present, otherwise a standalone Winget worker), Microsoft Store, Microsoft 365, Windows Update, and Dell/Lenovo/HP drivers and firmware, with failures logged on disk and never shown.
 
 ## Operating Context
 
@@ -35,7 +35,8 @@ Used from the Windows 11 tray on a personal or work PC. The flyout is 268px wide
 - Default Windows restart behavior is Tonight, outside active hours.
 - Apps engine: detect WAU (`updates.log`, Policies/local registry, `WAU_ListPath`); leave `excluded_apps.txt` untouched; silence native WAU toasts; otherwise use the standalone Winget SYSTEM worker.
 - Windows engine: Windows Update Agent COM, reboot-pending keys, pause expiry (+24h for a one-day deferral), and Active Hours.
-- MSI properties: `APPENGINE`, `CHECKFREQUENCY`, `QUIETHOURS`, `RESTARTMODE`, `AUTOSTART`.
+- Store and Office updates appear in Apps with friendly names. Device stays hidden unless a driver or firmware update is running.
+- MSI properties: `APPENGINE`, `CHECKFREQUENCY`, `QUIETHOURS`, `RESTARTMODE`, `AUTOSTART`, `UPDATESTORE`, `UPDATEOFFICE`, `UPDATEDRIVERS`.
 - Inferred from the written brief because this run is a complete product specification: primary user, job, stack, and constraints were treated as confirmed.
 
 ## Brand Commitments
@@ -51,7 +52,7 @@ Tela SVG/PNG emblems and GPL license from the attached icon set. No customer quo
 1. Feel like a built-in Windows 11 surface, not an admin console.
 2. Speak everyday language; hide every technical identifier from the flyout.
 3. Stay quiet: no failure chrome, no nagging restart prompts, no killed apps.
-4. One flyout for apps and Windows, with settings behind a single gear.
+4. One flyout for apps, Windows, and device updates, with settings behind a single gear.
 5. Prefer automatic, deferred, and overnight behavior over asking.
 
 ## Accessibility & Inclusion

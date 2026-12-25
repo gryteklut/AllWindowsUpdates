@@ -78,10 +78,13 @@ function Find-UpdateDockWinget {
     param()
 
     $programFiles = ${env:ProgramFiles}
-    if (-not $programFiles) { $programFiles = 'C:\Program Files' }
+    if (-not $programFiles -and $env:OS -eq 'Windows_NT') { $programFiles = 'C:\Program Files' }
 
-    $windowsApps = Join-Path $programFiles 'WindowsApps'
-    if (Test-Path -LiteralPath $windowsApps) {
+    $windowsApps = $null
+    if ($programFiles) {
+        try { $windowsApps = Join-Path $programFiles 'WindowsApps' -ErrorAction Stop } catch { $windowsApps = $null }
+    }
+    if ($windowsApps -and (Test-Path -LiteralPath $windowsApps -ErrorAction SilentlyContinue)) {
         $pattern = Join-Path $windowsApps 'Microsoft.DesktopAppInstaller_*_*__8wekyb3d8bbwe'
         $packages = @(Get-Item -Path $pattern -ErrorAction SilentlyContinue)
         $packages = $packages | Sort-Object {
@@ -186,6 +189,8 @@ function Get-UpdateDockDefaultConfig {
         settings = [pscustomobject]@{
             appsSchedule = 'Automatic'; checkFrequency = 'Daily'; quietHours = '08:00-18:00'
             restartMode = 'Tonight'; deferUpdates = 'Off'; appEngine = 'Auto'; autoStart = $true
+            includeStoreOffice = 'On'; driversFirmware = 'Automatic'
+            updateStore = $true; updateOffice = $true; updateDrivers = $true
         }
     }
 }
@@ -206,6 +211,28 @@ function Get-UpdateDockConfig {
         if (-not $hiddenProp -or $null -eq $hiddenProp.Value) {
             $cfg.policy | Add-Member -NotePropertyName hiddenDeferral -NotePropertyValue $true -Force
         }
+    }
+    if (-not $cfg.settings) {
+        $cfg | Add-Member -NotePropertyName settings -NotePropertyValue ([pscustomobject]@{}) -Force
+    }
+    $defaults = @{
+        appsSchedule = 'Automatic'; checkFrequency = 'Daily'; quietHours = '08:00-18:00'
+        restartMode = 'Tonight'; deferUpdates = 'Off'; appEngine = 'Auto'; autoStart = $true
+        includeStoreOffice = 'On'; driversFirmware = 'Automatic'
+        updateStore = $true; updateOffice = $true; updateDrivers = $true
+    }
+    foreach ($key in $defaults.Keys) {
+        $prop = $cfg.settings.PSObject.Properties[$key]
+        if (-not $prop -or $null -eq $prop.Value) {
+            $cfg.settings | Add-Member -NotePropertyName $key -NotePropertyValue $defaults[$key] -Force
+        }
+    }
+    if ($cfg.settings.includeStoreOffice -eq 'Off') {
+        $cfg.settings | Add-Member -NotePropertyName updateStore -NotePropertyValue $false -Force
+        $cfg.settings | Add-Member -NotePropertyName updateOffice -NotePropertyValue $false -Force
+    }
+    if ($cfg.settings.driversFirmware -eq 'Off') {
+        $cfg.settings | Add-Member -NotePropertyName updateDrivers -NotePropertyValue $false -Force
     }
     return $cfg
 }
@@ -287,16 +314,23 @@ function Get-UpdateDockOverallStatus {
 function Test-UpdateDockWauPresent {
     [CmdletBinding()]
     param()
-    $roots = @(
-        'C:\Program Files\Winget-AutoUpdate',
-        'C:\ProgramData\Winget-AutoUpdate'
-    )
+    $roots = @()
+    if ($env:OS -eq 'Windows_NT') {
+        $roots = @(
+            'C:\Program Files\Winget-AutoUpdate',
+            'C:\ProgramData\Winget-AutoUpdate'
+        )
+    }
     if ($env:UPDATEDOCK_WAU_ROOT) { $roots = @($env:UPDATEDOCK_WAU_ROOT) + $roots }
     foreach ($root in $roots) {
         if (-not $root) { continue }
-        if (Test-Path -LiteralPath (Join-Path $root 'Winget-Upgrade.ps1')) { return $true }
-        if (Test-Path -LiteralPath (Join-Path $root 'logs\updates.log')) { return $true }
-        if (Test-Path -LiteralPath (Join-Path $root 'excluded_apps.txt')) { return $true }
+        try {
+            if (Test-Path -LiteralPath (Join-Path $root 'Winget-Upgrade.ps1') -ErrorAction SilentlyContinue) { return $true }
+            if (Test-Path -LiteralPath (Join-Path $root 'logs\updates.log') -ErrorAction SilentlyContinue) { return $true }
+            if (Test-Path -LiteralPath (Join-Path $root 'excluded_apps.txt') -ErrorAction SilentlyContinue) { return $true }
+        } catch {
+            continue
+        }
     }
     try {
         if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Policies\Romanitho\Winget-AutoUpdate') { return $true }
@@ -427,12 +461,158 @@ function ConvertFrom-UpdateDockWingetTable {
     return $results
 }
 
+function Get-UpdateDockSettingFlag {
+    [CmdletBinding()]
+    param(
+        $Settings,
+        [Parameter(Mandatory)][string]$Name,
+        [bool]$Default = $true
+    )
+    if (-not $Settings) { return $Default }
+    $prop = $Settings.PSObject.Properties[$Name]
+    if (-not $prop -or $null -eq $prop.Value) { return $Default }
+    if ($prop.Value -is [bool]) { return [bool]$prop.Value }
+    $text = [string]$prop.Value
+    if ($text -in @('0', 'Off', 'off', 'false', 'False')) { return $false }
+    if ($text -in @('1', 'On', 'on', 'Automatic', 'true', 'True')) { return $true }
+    return $Default
+}
+
+function Get-UpdateDockDeviceVendor {
+    [CmdletBinding()]
+    param([string]$Manufacturer)
+    $name = [string]$Manufacturer
+    if ([string]::IsNullOrWhiteSpace($name)) {
+        try {
+            $sys = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
+            if ($sys -and $sys.Manufacturer) { $name = [string]$sys.Manufacturer }
+        } catch {
+            $name = ''
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($name)) { return 'none' }
+    if ($name -match 'VMware|VirtualBox|QEMU|Xen|innotek|Parallels|Hyper-V|Bochs') { return 'none' }
+    if ($name -match 'Dell') { return 'dell' }
+    if ($name -match 'Lenovo') { return 'lenovo' }
+    if ($name -match 'HP|Hewlett-Packard|Hewlett Packard') { return 'hp' }
+    return 'none'
+}
+
+function ConvertTo-UpdateDockDeviceName {
+    [CmdletBinding()]
+    param([string]$RawName)
+    $text = [string]$RawName
+    if ([string]::IsNullOrWhiteSpace($text)) { return 'Device update' }
+    if ($text -match '(?i)dock') { return 'Dock firmware' }
+    if ($text -match '(?i)wi-?fi|wlan|wireless|wifi') { return 'Wi-Fi driver' }
+    if ($text -match '(?i)bluetooth') { return 'Bluetooth driver' }
+    if ($text -match '(?i)bios|uefi|firmware') { return 'System firmware' }
+    if ($text -match '(?i)audio|sound|realtek') { return 'Audio driver' }
+    if ($text -match '(?i)video|graphics|display|nvidia|radeon|intel graphics') { return 'Graphics driver' }
+    if ($text -match '(?i)chipset') { return 'Chipset driver' }
+    if ($text -match '(?i)ethernet|network|\blan\b') { return 'Network driver' }
+    if ($text -match '(?i)thunderbolt|usb4') { return 'Thunderbolt driver' }
+    if ($text -match '(?i)camera|webcam') { return 'Camera driver' }
+    return 'Device update'
+}
+
+function Get-UpdateDockOfficeClientPath {
+    [CmdletBinding()]
+    param()
+    $roots = @()
+    if (${env:ProgramFiles}) { $roots += ${env:ProgramFiles} }
+    if (${env:ProgramFiles(x86)}) { $roots += ${env:ProgramFiles(x86)} }
+    if ($env:OS -eq 'Windows_NT') {
+        $roots += @('C:\Program Files', 'C:\Program Files (x86)')
+    }
+    foreach ($root in $roots) {
+        try {
+            $exe = Join-Path $root 'Common Files\microsoft shared\ClickToRun\OfficeC2RClient.exe' -ErrorAction Stop
+            if (Test-Path -LiteralPath $exe -ErrorAction SilentlyContinue) { return $exe }
+        } catch {
+            continue
+        }
+    }
+    return $null
+}
+
+function Test-UpdateDockOfficeRunning {
+    [CmdletBinding()]
+    param()
+    $names = @('WINWORD', 'EXCEL', 'POWERPNT', 'OUTLOOK', 'ONENOTE', 'MSACCESS', 'MSPUB', 'VISIO', 'WINPROJ')
+    foreach ($n in $names) {
+        $procs = @(Get-Process -Name $n -ErrorAction SilentlyContinue)
+        if ($procs.Count -gt 0) { return $true }
+    }
+    return $false
+}
+
+function Get-UpdateDockOfficeUpdateArgs {
+    [CmdletBinding()]
+    param()
+    return @('/update', 'user', 'displaylevel=false', 'forceappshutdown=false')
+}
+
+function Find-UpdateDockDellCommandUpdate {
+    [CmdletBinding()]
+    param()
+    $candidates = @()
+    if ($env:OS -eq 'Windows_NT') {
+        $candidates = @(
+            'C:\Program Files\Dell\CommandUpdate\dcu-cli.exe',
+            'C:\Program Files (x86)\Dell\CommandUpdate\dcu-cli.exe'
+        )
+    }
+    foreach ($path in $candidates) {
+        try {
+            if (Test-Path -LiteralPath $path -ErrorAction SilentlyContinue) { return $path }
+        } catch {
+            continue
+        }
+    }
+    return $null
+}
+
+function Find-UpdateDockHpImageAssistant {
+    [CmdletBinding()]
+    param()
+    $candidates = @()
+    if ($env:OS -eq 'Windows_NT') {
+        $candidates = @(
+            'C:\Program Files\HP\HP Image Assistant\HPImageAssistant.exe',
+            'C:\Program Files (x86)\HP\HP Image Assistant\HPImageAssistant.exe',
+            'C:\Program Files\HP\HPIA\HPImageAssistant.exe'
+        )
+    }
+    foreach ($path in $candidates) {
+        try {
+            if (Test-Path -LiteralPath $path -ErrorAction SilentlyContinue) { return $path }
+        } catch {
+            continue
+        }
+    }
+    return $null
+}
+
+function Test-UpdateDockLenovoUpdateModule {
+    [CmdletBinding()]
+    param()
+    try {
+        $mod = Get-Module -ListAvailable -Name 'LSUClient' -ErrorAction SilentlyContinue
+        return [bool]$mod
+    } catch {
+        return $false
+    }
+}
+
 function Get-UpdateDockAvailableUpgrades {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string]$WingetPath
+        [Parameter(Mandatory)][string]$WingetPath,
+        [string]$Source
     )
     $jsonArgs = @('upgrade', '--output', 'json', '--accept-source-agreements', '--disable-interactivity')
+    if ($Source) { $jsonArgs += @('--source', $Source) }
     $jsonOut = & $WingetPath @jsonArgs 2>&1 | Out-String
     if ($LASTEXITCODE -eq 0 -and $jsonOut -match '^\s*[\{\[]') {
         try {
@@ -463,6 +643,7 @@ function Get-UpdateDockAvailableUpgrades {
     }
 
     $tableArgs = @('upgrade', '--accept-source-agreements', '--disable-interactivity')
+    if ($Source) { $tableArgs += @('--source', $Source) }
     $tableOut = & $WingetPath @tableArgs 2>&1 | Out-String
     return @(ConvertFrom-UpdateDockWingetTable -Text $tableOut)
 }
@@ -471,7 +652,8 @@ function Invoke-UpdateDockWingetUpgrade {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$WingetPath,
-        [Parameter(Mandatory)][string]$PackageId
+        [Parameter(Mandatory)][string]$PackageId,
+        [string]$Source
     )
     $args = @(
         'upgrade',
@@ -482,6 +664,7 @@ function Invoke-UpdateDockWingetUpgrade {
         '--accept-package-agreements',
         '--accept-source-agreements'
     )
+    if ($Source) { $args += @('--source', $Source) }
     $output = & $WingetPath @args 2>&1 | Out-String
     [pscustomobject]@{
         ExitCode = $LASTEXITCODE
@@ -556,6 +739,15 @@ Export-ModuleMember -Function @(
     'ConvertFrom-UpdateDockWingetTable',
     'Get-UpdateDockAvailableUpgrades',
     'Invoke-UpdateDockWingetUpgrade',
+    'Get-UpdateDockSettingFlag',
+    'Get-UpdateDockDeviceVendor',
+    'ConvertTo-UpdateDockDeviceName',
+    'Get-UpdateDockOfficeClientPath',
+    'Test-UpdateDockOfficeRunning',
+    'Get-UpdateDockOfficeUpdateArgs',
+    'Find-UpdateDockDellCommandUpdate',
+    'Find-UpdateDockHpImageAssistant',
+    'Test-UpdateDockLenovoUpdateModule',
     'Read-UpdateDockSignals',
     'Clear-UpdateDockSignals',
     'Merge-UpdateDockWaitingDeferrals'

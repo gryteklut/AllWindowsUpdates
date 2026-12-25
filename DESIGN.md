@@ -25,7 +25,7 @@ Progress bars are 4px tall with a 4px radius. Installing uses a liquid shimmer; 
 ## States
 
 - Resting: Tela check, “Up to date”, Fluent refresh, Fluent gear. The header has no today count.
-- Split: **Apps** then **Windows** in the same glass card.
+- Split: **Apps**, then **Windows**, then **Device** when a driver or firmware update is running, in the same glass card.
 - Settings: Fluent gear opens everyday choices inside the same 268px flyout. Fluent back returns to the flyout.
 - Failures never change the tray icon or flyout copy.
 
@@ -35,4 +35,4 @@ Springs (`--spring-flyout`, `--spring-check`) apply only to `scale` and `transla
 
 ## Preview
 
-The browser preview places the flyout above a Windows 11 taskbar on a Bloom-colored wallpaper, with scenario pills for Both updating, Apps + Restart tonight, Deferred 1 day, Silent failure, Up to date, and Light/Dark.
+The browser preview places the flyout above a Windows 11 taskbar on a Bloom-colored wallpaper, with scenario pills for Both updating, All updating, Apps + Restart tonight, Deferred 1 day, Silent failure, Up to date, and Light/Dark.

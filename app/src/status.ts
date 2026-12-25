@@ -7,6 +7,7 @@ import type {
   UnifiedSettings,
   UpdateState,
   WindowsUpdateState,
+  DeviceUpdateState,
 } from "./types";
 import { t } from "./i18n";
 
@@ -43,9 +44,27 @@ export function windowsAreActive(windows: WindowsUpdateState | null | undefined)
   return windows.status === "updating" || windows.status === "checking";
 }
 
+export function visibleDeviceQueue(device: DeviceUpdateState | null | undefined): QueueItem[] {
+  if (!device || device.failed) return [];
+  return visibleQueue(device.queue ?? []).filter(
+    (item) => item.status === "queued" || item.status === "downloading" || item.status === "installing",
+  );
+}
+
+export function deviceAreActive(device: DeviceUpdateState | null | undefined): boolean {
+  return visibleDeviceQueue(device).some(
+    (item) => item.status === "downloading" || item.status === "installing" || item.status === "queued",
+  );
+}
+
 export function userFacingStatus(state: UpdateState | null): OverallStatus {
   if (!state) return "checking";
-  if (appsAreActive(state) || windowsAreActive(state.windows) || state.overallStatus === "checking") {
+  if (
+    appsAreActive(state) ||
+    windowsAreActive(state.windows) ||
+    deviceAreActive(state.device) ||
+    state.overallStatus === "checking"
+  ) {
     return "updating";
   }
   return "up_to_date";
@@ -72,6 +91,8 @@ export function heroIconFor(status: OverallStatus): string {
 }
 
 export function shortName(name: string): string {
+  if (/microsoft\s*365/i.test(name) || /^microsoft office$/i.test(name)) return "Microsoft 365";
+  if (/snipping tool/i.test(name)) return "Snipping Tool";
   const stripped = name.replace(/^Google /, "").replace(/^Mozilla /, "").replace(/^Microsoft /, "");
   if (stripped === "Visual Studio Code") return "VS Code";
   if (stripped === "VLC media player") return "VLC";
@@ -88,7 +109,7 @@ export function windowsPhrase(windows: WindowsUpdateState | null | undefined): s
 
 export function isResting(state: UpdateState | null): boolean {
   if (!state) return false;
-  if (appsAreActive(state) || windowsAreActive(state.windows)) return false;
+  if (appsAreActive(state) || windowsAreActive(state.windows) || deviceAreActive(state.device)) return false;
   const windows = state.windows;
   if (windows && !windows.failed && (windows.status === "restart_tonight" || windows.status === "deferred")) {
     return false;
@@ -102,12 +123,15 @@ export function containsBannedUiCopy(text: string): boolean {
     /\bthis week\b/i.test(text) ||
     /\bManaged by IT\b/i.test(text) ||
     /\bWAU\b/.test(text) ||
+    /\bC2R\b/.test(text) ||
+    /\bUWP\b/.test(text) ||
     /\b\d+\.\d+\.\d+/.test(text)
   );
 }
 
 export const SCENARIO_IDS: ScenarioId[] = [
   "both-updating",
+  "all-updating",
   "apps-restart",
   "deferred",
   "silent-failure",
@@ -128,5 +152,10 @@ export function defaultedSettings(settings?: UnifiedSettings): UnifiedSettings {
     deferUpdates: settings?.deferUpdates ?? "Off",
     appEngine: settings?.appEngine ?? "Auto",
     autoStart: settings?.autoStart ?? true,
+    includeStoreOffice: settings?.includeStoreOffice ?? "On",
+    driversFirmware: settings?.driversFirmware ?? "Automatic",
+    updateStore: settings?.updateStore ?? settings?.includeStoreOffice !== "Off",
+    updateOffice: settings?.updateOffice ?? settings?.includeStoreOffice !== "Off",
+    updateDrivers: settings?.updateDrivers ?? settings?.driversFirmware !== "Off",
   };
 }

@@ -103,6 +103,58 @@ function Invoke-UpdateDockWindowsPass {
     }
 }
 
+function Invoke-UpdateDockStoreOfficePass {
+    param([switch]$Install)
+    $script = Join-Path $PSScriptRoot 'StoreOffice.ps1'
+    if (-not (Test-Path -LiteralPath $script)) { return }
+    $params = @{ Root = $paths.Root }
+    if ($Install) { $params.Install = $true }
+    try {
+        & $script @params
+    } catch {
+        Write-WorkerLog "Store and Office pass failed: $($_.Exception.Message)"
+    }
+}
+
+function Invoke-UpdateDockDevicePass {
+    param([switch]$Install)
+    $script = Join-Path $PSScriptRoot 'DeviceUpdate.ps1'
+    if (-not (Test-Path -LiteralPath $script)) { return }
+    $params = @{ Root = $paths.Root }
+    if ($Install) { $params.Install = $true }
+    try {
+        & $script @params
+    } catch {
+        Write-WorkerLog "Device pass failed: $($_.Exception.Message)"
+    }
+}
+
+function Merge-UpdateDockStoreOfficeQueue {
+    param([array]$Queue)
+    $extraPath = Join-Path $paths.Root 'store-office-state.json'
+    if (-not (Test-Path -LiteralPath $extraPath)) { return @($Queue) }
+    try {
+        $extra = Read-UpdateDockJson -Path $extraPath
+        $seen = @{}
+        $out = @()
+        foreach ($item in @($Queue)) {
+            if ($item.packageId) { $seen[[string]$item.packageId] = $true }
+            $out += $item
+        }
+        if ($extra -and $extra.queue) {
+            foreach ($item in @($extra.queue)) {
+                if (-not $item -or -not $item.packageId) { continue }
+                if ($item.status -in @('failed', 'waiting_for_close')) { continue }
+                if ($seen.ContainsKey([string]$item.packageId)) { continue }
+                $out += $item
+            }
+        }
+        return $out
+    } catch {
+        return @($Queue)
+    }
+}
+
 if ($restartNow -and $env:OS -eq 'Windows_NT') {
     Write-WorkerLog 'Restart requested.'
     shutdown.exe /r /t 0
@@ -111,14 +163,27 @@ if ($restartNow -and $env:OS -eq 'Windows_NT') {
 $installWindows = $forceCheck -or ($checkFrequency -ne 'Manual')
 Invoke-UpdateDockWindowsPass -Install:$installWindows -Resume:$resumeWindows
 
+$installApps = $forceCheck -or ($appsSchedule -ne 'Manual')
+$installDrivers = $true
+if ($settings -and [string]$settings.driversFirmware -eq 'Off') { $installDrivers = $false }
+if ($settings -and $settings.PSObject.Properties['updateDrivers'] -and -not [bool]$settings.updateDrivers) { $installDrivers = $false }
+Invoke-UpdateDockDevicePass -Install:$installDrivers
+
 if ($useWau) {
     Write-WorkerLog 'Using the installed app-update engine; standalone upgrades are skipped.'
+    Invoke-UpdateDockStoreOfficePass -Install:$installApps
+    $extraQueue = @(Merge-UpdateDockStoreOfficeQueue -Queue @())
+    $nowWau = [datetime]::UtcNow.ToString('o')
+    $wauState = New-UpdateDockState -OverallStatus $(if ($extraQueue.Count -gt 0) { 'updating' } else { 'up_to_date' }) `
+        -WingetPath $null -PolicySnapshot $config.policy -Queue $extraQueue -History $history -LastCheckAt $nowWau
+    Write-UpdateDockAtomicJson -Path $paths.State -Object $wauState
     if ($signals.Count -gt 0) { Clear-UpdateDockSignals -Root $paths.Root }
     exit 0
 }
 
 if ($appsSchedule -eq 'Manual' -and -not $forceCheck) {
     Write-WorkerLog 'App updates are set to Manual.'
+    Invoke-UpdateDockStoreOfficePass
     if ($signals.Count -gt 0) { Clear-UpdateDockSignals -Root $paths.Root }
     exit 0
 }
@@ -140,7 +205,10 @@ $now = [datetime]::UtcNow.ToString('o')
 
 if (-not $winget) {
     Write-WorkerLog 'winget.exe was not found in SYSTEM context.'
-    $quiet = New-UpdateDockState -OverallStatus 'up_to_date' -WingetPath $null -PolicySnapshot $config.policy -History $history -LastCheckAt $now
+    Invoke-UpdateDockStoreOfficePass -Install:$installApps
+    $extraQueue = @(Merge-UpdateDockStoreOfficeQueue -Queue @())
+    $quiet = New-UpdateDockState -OverallStatus $(if ($extraQueue.Count -gt 0) { 'updating' } else { 'up_to_date' }) `
+        -WingetPath $null -PolicySnapshot $config.policy -Queue $extraQueue -History $history -LastCheckAt $now
     Write-UpdateDockAtomicJson -Path $paths.State -Object $quiet
     exit 0
 }
@@ -155,7 +223,10 @@ try {
     $upgrades = @(Get-UpdateDockAvailableUpgrades -WingetPath $winget)
 } catch {
     Write-WorkerLog "Failed to query winget upgrade: $($_.Exception.Message)"
-    $quiet = New-UpdateDockState -OverallStatus 'up_to_date' -WingetPath $winget -PolicySnapshot $config.policy -History $history -LastCheckAt $now
+    Invoke-UpdateDockStoreOfficePass -Install:$installApps
+    $extraQueue = @(Merge-UpdateDockStoreOfficeQueue -Queue @())
+    $quiet = New-UpdateDockState -OverallStatus $(if ($extraQueue.Count -gt 0) { 'updating' } else { 'up_to_date' }) `
+        -WingetPath $winget -PolicySnapshot $config.policy -Queue $extraQueue -History $history -LastCheckAt $now
     Write-UpdateDockAtomicJson -Path $paths.State -Object $quiet
     exit 0
 }
@@ -245,6 +316,9 @@ foreach ($pkg in $upgrades) {
     }
 }
 
+Invoke-UpdateDockStoreOfficePass -Install:$false
+$queue = @(Merge-UpdateDockStoreOfficeQueue -Queue $queue)
+
 $waiting = @(Merge-UpdateDockWaitingDeferrals -Waiting $waiting -PreviousWaiting $prevWaiting)
 $visibleWaiting = @(Get-UpdateDockVisibleWaiting -Waiting $waiting)
 
@@ -263,6 +337,9 @@ $lastSuccess = $(if ($previous) { $previous.lastSuccessAt } else { $null })
 
 for ($i = 0; $i -lt $queue.Count; $i++) {
     $item = $queue[$i]
+    if ($item.PSObject.Properties['source'] -and [string]$item.source -in @('store', 'office')) {
+        continue
+    }
 
     # Re-check process right before upgrade. Never kill.
     if (Test-UpdateDockAppRunning -PackageId $item.packageId -PackageName $item.name) {
@@ -308,7 +385,23 @@ for ($i = 0; $i -lt $queue.Count; $i++) {
         -Queue $queue -Waiting $waiting -History $history -LastCheckAt $now -LastSuccessAt $lastSuccess
     Write-UpdateDockAtomicJson -Path $paths.State -Object $state
 
-    $result = Invoke-UpdateDockWingetUpgrade -WingetPath $winget -PackageId $item.packageId
+    $source = $null
+    if ($item.PSObject.Properties['source'] -and [string]$item.source -eq 'store') { $source = 'msstore' }
+    if ($item.PSObject.Properties['source'] -and [string]$item.source -eq 'office') {
+        $officeClient = Get-UpdateDockOfficeClientPath
+        if ($officeClient -and -not (Test-UpdateDockOfficeRunning)) {
+            $officeArgs = Get-UpdateDockOfficeUpdateArgs
+            $officeOut = & $officeClient @officeArgs 2>&1 | Out-String
+            $result = [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $officeOut }
+        } else {
+            Write-WorkerLog 'Microsoft 365 is open or unavailable; leaving Office apps running.'
+            $queue[$i].status = 'waiting_for_close'
+            $queue[$i].phase = 'waiting_for_close'
+            continue
+        }
+    } else {
+        $result = Invoke-UpdateDockWingetUpgrade -WingetPath $winget -PackageId $item.packageId -Source $source
+    }
     $logFile = Write-UpdateDockLog -LogsDir $paths.Logs -PackageId $item.packageId -Content $result.Output
     $finished = [datetime]::UtcNow.ToString('o')
     $ok = ($result.ExitCode -eq 0)
@@ -353,6 +446,11 @@ for ($i = 0; $i -lt $queue.Count; $i++) {
 
 # Drop completed and failed items from the live queue. Failures stay in history and logs only.
 $liveQueue = @($queue | Where-Object { $_.status -notin @('completed', 'failed') })
+$visibleWaiting = @(Get-UpdateDockVisibleWaiting -Waiting $waiting)
+$overall = Get-UpdateDockUserFacingStatus -Status (Get-UpdateDockOverallStatus -Queue $liveQueue -Waiting $visibleWaiting -History $history)
+
+Invoke-UpdateDockStoreOfficePass -Install:$true
+$liveQueue = @(Merge-UpdateDockStoreOfficeQueue -Queue $liveQueue)
 $visibleWaiting = @(Get-UpdateDockVisibleWaiting -Waiting $waiting)
 $overall = Get-UpdateDockUserFacingStatus -Status (Get-UpdateDockOverallStatus -Queue $liveQueue -Waiting $visibleWaiting -History $history)
 

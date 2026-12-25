@@ -30,8 +30,131 @@ pub fn default_settings() -> Value {
         "restartMode": "Tonight",
         "deferUpdates": "Off",
         "appEngine": "Auto",
-        "autoStart": true
+        "autoStart": true,
+        "includeStoreOffice": "On",
+        "driversFirmware": "Automatic",
+        "updateStore": true,
+        "updateOffice": true,
+        "updateDrivers": true
     })
+}
+
+pub fn device_state_path(root: &Path) -> PathBuf {
+    root.join("device-state.json")
+}
+
+pub fn store_office_state_path(root: &Path) -> PathBuf {
+    root.join("store-office-state.json")
+}
+
+pub fn default_device_state() -> Value {
+    json!({
+        "vendor": "none",
+        "status": "idle",
+        "queue": [],
+        "lastCheckAt": null,
+        "failed": false,
+        "failureLog": null
+    })
+}
+
+pub fn default_store_office_state() -> Value {
+    json!({
+        "queue": [],
+        "lastCheckAt": null,
+        "failed": false,
+        "failureLog": null
+    })
+}
+
+pub fn read_device_state(root: &Path) -> Value {
+    let path = device_state_path(root);
+    if let Ok(raw) = fs::read_to_string(&path) {
+        if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+            return normalize_device_state(value);
+        }
+    }
+    default_device_state()
+}
+
+pub fn read_store_office_state(root: &Path) -> Value {
+    let path = store_office_state_path(root);
+    if let Ok(raw) = fs::read_to_string(&path) {
+        if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+            return value;
+        }
+    }
+    default_store_office_state()
+}
+
+pub fn normalize_device_state(mut value: Value) -> Value {
+    let failed = value.get("failed").and_then(|v| v.as_bool()).unwrap_or(false);
+    let status = value
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("idle")
+        .to_string();
+    let busy = !failed && (status == "updating" || status == "checking");
+    if let Some(obj) = value.as_object_mut() {
+        if failed || !busy {
+            obj.insert("status".into(), Value::String("idle".into()));
+            obj.insert("queue".into(), json!([]));
+        }
+        if failed {
+            obj.insert("failed".into(), Value::Bool(true));
+        }
+    }
+    value
+}
+
+pub fn device_is_busy(state: &Value) -> bool {
+    if state.get("failed").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return false;
+    }
+    matches!(
+        state.get("status").and_then(|v| v.as_str()),
+        Some("updating" | "checking")
+    )
+}
+
+pub fn merge_store_office_queue(mut apps: Value, extra: Value) -> Value {
+    let extra_failed = extra.get("failed").and_then(|v| v.as_bool()).unwrap_or(false);
+    let extra_items = extra
+        .get("queue")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if let Some(obj) = apps.as_object_mut() {
+        let mut queue = obj
+            .get("queue")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut seen = std::collections::HashSet::new();
+        for item in &queue {
+            if let Some(id) = item.get("packageId").and_then(|v| v.as_str()) {
+                seen.insert(id.to_string());
+            }
+        }
+        for item in extra_items {
+            let status = item.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            if extra_failed || matches!(status, "failed" | "waiting_for_close" | "completed") {
+                continue;
+            }
+            let id = item
+                .get("packageId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if id.is_empty() || seen.contains(&id) {
+                continue;
+            }
+            seen.insert(id);
+            queue.push(item);
+        }
+        obj.insert("queue".into(), Value::Array(queue));
+    }
+    apps
 }
 
 pub fn read_windows_state(root: &Path) -> Value {
@@ -74,10 +197,11 @@ pub fn user_facing_windows_status(state: &Value) -> &'static str {
     }
 }
 
-pub fn merge_unified_state(mut apps: Value, windows: Value, settings: Value) -> Value {
+pub fn merge_unified_state(mut apps: Value, windows: Value, device: Value, settings: Value) -> Value {
     if let Some(obj) = apps.as_object_mut() {
         obj.insert("schemaVersion".into(), json!(2));
         obj.insert("windows".into(), windows);
+        obj.insert("device".into(), device);
         obj.insert("settings".into(), settings);
         let apps_busy = obj
             .get("queue")
@@ -96,7 +220,8 @@ pub fn merge_unified_state(mut apps: Value, windows: Value, settings: Value) -> 
             .map(user_facing_windows_status)
             .map(|status| status == "updating")
             .unwrap_or(false);
-        if apps_busy || windows_busy {
+        let device_busy = obj.get("device").map(device_is_busy).unwrap_or(false);
+        if apps_busy || windows_busy || device_busy {
             obj.insert("overallStatus".into(), Value::String("updating".into()));
         } else {
             obj.insert("overallStatus".into(), Value::String("up_to_date".into()));
@@ -106,10 +231,23 @@ pub fn merge_unified_state(mut apps: Value, windows: Value, settings: Value) -> 
 }
 
 pub fn settings_from_config(config: &Value) -> Value {
-    if let Some(settings) = config.get("settings") {
-        return settings.clone();
+    let mut settings = default_settings();
+    if let (Some(obj), Some(existing)) = (
+        settings.as_object_mut(),
+        config.get("settings").and_then(|v| v.as_object()),
+    ) {
+        for (key, value) in existing {
+            obj.insert(key.clone(), value.clone());
+        }
+        if obj.get("includeStoreOffice").and_then(|v| v.as_str()) == Some("Off") {
+            obj.insert("updateStore".into(), Value::Bool(false));
+            obj.insert("updateOffice".into(), Value::Bool(false));
+        }
+        if obj.get("driversFirmware").and_then(|v| v.as_str()) == Some("Off") {
+            obj.insert("updateDrivers".into(), Value::Bool(false));
+        }
     }
-    default_settings()
+    settings
 }
 
 #[cfg(windows)]
@@ -243,7 +381,7 @@ mod tests {
             "status": "updating",
             "failed": false
         });
-        let merged = merge_unified_state(apps, windows, default_settings());
+        let merged = merge_unified_state(apps, windows, default_device_state(), default_settings());
         assert_eq!(merged["overallStatus"], "updating");
         assert_eq!(merged["schemaVersion"], 2);
     }
@@ -252,8 +390,73 @@ mod tests {
     fn restart_tonight_does_not_look_like_failure() {
         let apps = json!({ "overallStatus": "error", "queue": [{ "status": "failed" }] });
         let windows = json!({ "status": "restart_tonight", "failed": false, "restartPending": true });
-        let merged = merge_unified_state(apps, windows, default_settings());
+        let merged = merge_unified_state(apps, windows, default_device_state(), default_settings());
         assert_eq!(merged["overallStatus"], "up_to_date");
         assert_eq!(merged["windows"]["status"], "restart_tonight");
+    }
+
+    #[test]
+    fn merges_busy_device_into_updating() {
+        let apps = json!({
+            "overallStatus": "up_to_date",
+            "queue": []
+        });
+        let windows = json!({
+            "status": "up_to_date",
+            "failed": false
+        });
+        let device = json!({
+            "status": "updating",
+            "failed": false,
+            "queue": [{ "name": "Dock firmware", "status": "downloading", "progress": 40 }]
+        });
+        let merged = merge_unified_state(apps, windows, normalize_device_state(device), default_settings());
+        assert_eq!(merged["overallStatus"], "updating");
+        assert_eq!(merged["device"]["queue"][0]["name"], "Dock firmware");
+    }
+
+    #[test]
+    fn hides_device_failures_and_idle_queues() {
+        let failed = json!({
+            "status": "updating",
+            "failed": true,
+            "queue": [{ "name": "Wi-Fi driver", "status": "failed" }],
+            "failureLog": "Dell Command Update returned 5"
+        });
+        let normalized = normalize_device_state(failed);
+        assert_eq!(normalized["status"], "idle");
+        assert_eq!(normalized["queue"].as_array().unwrap().len(), 0);
+        assert!(!device_is_busy(&normalized));
+
+        let idle = json!({
+            "status": "idle",
+            "failed": false,
+            "queue": [{ "name": "Dock firmware", "status": "queued" }]
+        });
+        let hidden = normalize_device_state(idle);
+        assert_eq!(hidden["queue"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn merges_store_and_office_into_apps_queue() {
+        let apps = json!({
+            "queue": [{ "packageId": "Mozilla.Firefox", "status": "downloading" }]
+        });
+        let extra = json!({
+            "failed": false,
+            "queue": [
+                { "packageId": "Microsoft.WindowsStore", "name": "Microsoft Store", "status": "queued" },
+                { "packageId": "Office.Microsoft365", "name": "Microsoft 365", "status": "installing" },
+                { "packageId": "Broken.App", "name": "Broken", "status": "failed" }
+            ]
+        });
+        let merged = merge_store_office_queue(apps, extra);
+        let ids: Vec<&str> = merged["queue"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item.get("packageId").and_then(|v| v.as_str()))
+            .collect();
+        assert_eq!(ids, vec!["Mozilla.Firefox", "Microsoft.WindowsStore", "Office.Microsoft365"]);
     }
 }

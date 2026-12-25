@@ -8,6 +8,7 @@ import {
   shortName,
   trayIconFor,
   userFacingStatus,
+  visibleDeviceQueue,
   visibleHistory,
   visibleQueue,
   windowsPhrase,
@@ -37,6 +38,22 @@ describe("status", () => {
     expect(visibleQueue(state.queue).map((item) => shortName(item.name))).toEqual(["Firefox", "VS Code"]);
     expect(windowsPhrase(state.windows)).toBe("Windows security");
     expect(isResting(state)).toBe(false);
+    expect(visibleDeviceQueue(state.device)).toHaveLength(0);
+  });
+
+  it("shows Apps, Windows, and Device from the all-updating scenario", () => {
+    const state = scenarioState("all-updating");
+    expect(userFacingStatus(state)).toBe("updating");
+    expect(visibleQueue(state.queue).map((item) => shortName(item.name))).toEqual(["Firefox", "Microsoft 365"]);
+    expect(windowsPhrase(state.windows)).toBe("Windows security");
+    expect(visibleDeviceQueue(state.device).map((item) => item.name)).toEqual(["Dock firmware"]);
+    expect(isResting(state)).toBe(false);
+    expect(shortName("Microsoft 365")).toBe("Microsoft 365");
+  });
+
+  it("hides Device when it is idle", () => {
+    const state = scenarioState("both-updating");
+    expect(visibleDeviceQueue(state.device)).toHaveLength(0);
   });
 
   it("keeps restart tonight calm and free of decision copy", () => {
@@ -54,6 +71,7 @@ describe("status", () => {
     expect(windowsPhrase(state.windows)).toBe("Up to date");
     expect(trayIconFor(userFacingStatus(state))).toContain("emblem-default");
     expect(visibleQueue(state.queue)).toHaveLength(0);
+    expect(visibleDeviceQueue(state.device)).toHaveLength(0);
     expect(isResting(state)).toBe(true);
   });
 
@@ -96,5 +114,22 @@ describe("mock engine", () => {
     });
     expect(engine.state.settings.restartMode).toBe("AskMe");
     expect(engine.state.settings.appsSchedule).toBe("Manual");
+  });
+
+  it("saves Store, Office, and Device toggles", () => {
+    const engine = new MockUnifiedEngine("uptodate");
+    engine.dispatch({
+      type: "save_settings",
+      settings: {
+        ...engine.state.settings,
+        includeStoreOffice: "Off",
+        driversFirmware: "Off",
+      },
+    });
+    expect(engine.state.settings.includeStoreOffice).toBe("Off");
+    expect(engine.state.settings.updateStore).toBe(false);
+    expect(engine.state.settings.updateOffice).toBe(false);
+    expect(engine.state.settings.driversFirmware).toBe("Off");
+    expect(engine.state.settings.updateDrivers).toBe(false);
   });
 });

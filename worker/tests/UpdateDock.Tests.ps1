@@ -115,6 +115,48 @@ Describe 'Hidden deferral default' {
     }
 }
 
+Describe 'Device vendor and friendly names' {
+    It 'maps Dell, Lenovo, and HP and ignores virtual machines' {
+        Get-UpdateDockDeviceVendor -Manufacturer 'Dell Inc.' | Should -Be 'dell'
+        Get-UpdateDockDeviceVendor -Manufacturer 'LENOVO' | Should -Be 'lenovo'
+        Get-UpdateDockDeviceVendor -Manufacturer 'HP' | Should -Be 'hp'
+        Get-UpdateDockDeviceVendor -Manufacturer 'Hewlett-Packard' | Should -Be 'hp'
+        Get-UpdateDockDeviceVendor -Manufacturer 'VMware, Inc.' | Should -Be 'none'
+        Get-UpdateDockDeviceVendor -Manufacturer 'innotek GmbH' | Should -Be 'none'
+        Get-UpdateDockDeviceVendor -Manufacturer 'QEMU' | Should -Be 'none'
+        Get-UpdateDockDeviceVendor -Manufacturer 'Microsoft Corporation' | Should -Be 'none'
+    }
+
+    It 'translates driver and firmware titles into everyday names' {
+        ConvertTo-UpdateDockDeviceName -RawName 'Dell Dock Firmware Update' | Should -Be 'Dock firmware'
+        ConvertTo-UpdateDockDeviceName -RawName 'Intel Wi-Fi 6 AX201 Driver' | Should -Be 'Wi-Fi driver'
+        ConvertTo-UpdateDockDeviceName -RawName 'System BIOS Update' | Should -Be 'System firmware'
+        ConvertTo-UpdateDockDeviceName -RawName 'Unknown package' | Should -Be 'Device update'
+    }
+}
+
+Describe 'Microsoft 365 update arguments' {
+    It 'never asks Office to shut down open apps' {
+        $args = @(Get-UpdateDockOfficeUpdateArgs)
+        $args | Should -Contain '/update'
+        $args | Should -Contain 'user'
+        $args | Should -Contain 'displaylevel=false'
+        $args | Should -Contain 'forceappshutdown=false'
+        $args | Should -Not -Contain 'forceappshutdown=true'
+    }
+}
+
+Describe 'Store catalog source' {
+    It 'passes the Microsoft Store source through winget helpers' {
+        $module = Get-Content -LiteralPath $script:Module -Raw
+        $module | Should -Match '--source'
+        $store = Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'StoreOffice.ps1') -Raw
+        $store | Should -Match "Source 'msstore'"
+        $store | Should -Match 'Microsoft 365'
+        $store | Should -Match 'forceappshutdown=false|Get-UpdateDockOfficeUpdateArgs'
+    }
+}
+
 Describe 'killRunningApps is forced off' {
     It 'never honours a tampered kill flag' {
         $paths = Initialize-UpdateDockDirectories -Root $script:TempRoot

@@ -87,7 +87,12 @@
         "restartMode": { "type": "string", "enum": ["Tonight", "AskMe", "Automatic"] },
         "deferUpdates": { "type": "string", "enum": ["Off", "1day"] },
         "appEngine": { "type": "string", "enum": ["Auto", "WAU", "Standalone"] },
-        "autoStart": { "type": "boolean" }
+        "autoStart": { "type": "boolean" },
+        "includeStoreOffice": { "type": "string", "enum": ["On", "Off"] },
+        "driversFirmware": { "type": "string", "enum": ["Automatic", "Off"] },
+        "updateStore": { "type": "boolean" },
+        "updateOffice": { "type": "boolean" },
+        "updateDrivers": { "type": "boolean" }
       }
     }
   }

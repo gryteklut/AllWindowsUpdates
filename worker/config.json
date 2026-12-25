@@ -39,6 +39,11 @@
     "restartMode": "Tonight",
     "deferUpdates": "Off",
     "appEngine": "Auto",
-    "autoStart": true
+    "autoStart": true,
+    "includeStoreOffice": "On",
+    "driversFirmware": "Automatic",
+    "updateStore": true,
+    "updateOffice": true,
+    "updateDrivers": true
   }
 }

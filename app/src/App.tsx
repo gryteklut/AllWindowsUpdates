@@ -21,6 +21,7 @@ import {
   shortName,
   trayIconFor,
   userFacingStatus,
+  visibleDeviceQueue,
   visibleQueue,
   windowsPhrase,
 } from "./status";
@@ -29,6 +30,8 @@ import type {
   AppsSchedule,
   CheckFrequency,
   DeferUpdates,
+  DriversFirmware,
+  IncludeStoreOffice,
   QueueItem,
   QuietHours,
   RestartMode,
@@ -188,6 +191,7 @@ export default function App() {
   }, [native]);
 
   const shownQueue = visibleQueue(state?.queue ?? []);
+  const shownDeviceQueue = visibleDeviceQueue(state?.device);
   const status = userFacingStatus(state);
   const resting = isResting(state) && !settingsDrawer.present;
   const split = !isResting(state) && !settingsOpen;
@@ -329,6 +333,15 @@ export default function App() {
                     onResume={() => void act({ type: "resume_windows" })}
                   />
                 </section>
+
+                {shownDeviceQueue.length > 0 && (
+                  <section className="split-section" aria-label={t("device")}>
+                    <p className="section-kicker">{t("device")}</p>
+                    {shownDeviceQueue.map((item) => (
+                      <QueueRow key={item.packageId} item={item} />
+                    ))}
+                  </section>
+                )}
               </div>
             )}
           </div>
@@ -357,6 +370,7 @@ export default function App() {
       <div className="demo-bar" role="toolbar" aria-label={t("demoBar")}>
         <span className="label">{t("demoBar")}</span>
         <button className="chip" onClick={() => applyScenario("both-updating")}>{t("demoBoth")}</button>
+        <button className="chip" onClick={() => applyScenario("all-updating")}>{t("demoAll")}</button>
         <button className="chip" onClick={() => applyScenario("apps-restart")}>{t("demoRestart")}</button>
         <button className="chip" onClick={() => applyScenario("deferred")}>{t("demoDeferred")}</button>
         <button className="chip" onClick={() => applyScenario("silent-failure")}>{t("demoSilent")}</button>
@@ -487,6 +501,22 @@ function SettingsPane({
         ]}
         onPick={(value) => onChange({ ...draft, appsSchedule: value as AppsSchedule })}
       />
+      <ChoiceRow
+        label={t("includeStoreOffice")}
+        value={draft.includeStoreOffice ?? "On"}
+        options={[
+          ["On", t("on")],
+          ["Off", t("off")],
+        ]}
+        onPick={(value) =>
+          onChange({
+            ...draft,
+            includeStoreOffice: value as IncludeStoreOffice,
+            updateStore: value === "On",
+            updateOffice: value === "On",
+          })
+        }
+      />
 
       <p className="section-kicker">{t("windows")}</p>
       <ChoiceRow
@@ -527,6 +557,23 @@ function SettingsPane({
           ["1day", t("oneDay")],
         ]}
         onPick={(value) => onChange({ ...draft, deferUpdates: value as DeferUpdates })}
+      />
+
+      <p className="section-kicker">{t("device")}</p>
+      <ChoiceRow
+        label={t("driversFirmware")}
+        value={draft.driversFirmware ?? "Automatic"}
+        options={[
+          ["Automatic", t("automatic")],
+          ["Off", t("off")],
+        ]}
+        onPick={(value) =>
+          onChange({
+            ...draft,
+            driversFirmware: value as DriversFirmware,
+            updateDrivers: value === "Automatic",
+          })
+        }
       />
       {restartPending && (
         <button className="restart-btn" onClick={onRestart}>

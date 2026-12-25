@@ -18,6 +18,12 @@ param(
     [string]$RestartMode = 'Tonight',
     [ValidateSet('1', '0')]
     [string]$AutoStart = '1',
+    [ValidateSet('1', '0')]
+    [string]$UpdateStore = '1',
+    [ValidateSet('1', '0')]
+    [string]$UpdateOffice = '1',
+    [ValidateSet('1', '0')]
+    [string]$UpdateDrivers = '1',
     [switch]$Uninstall,
     [switch]$SkipTask
 )
@@ -90,14 +96,22 @@ if (-not (Test-Path -LiteralPath $configDest)) {
     $interval = 24
     if ($CheckFrequency -eq 'Weekly') { $interval = 168 }
     if ($CheckFrequency -eq 'Manual') { $interval = 168 }
+    $storeOn = ($UpdateStore -eq '1')
+    $officeOn = ($UpdateOffice -eq '1')
+    $driversOn = ($UpdateDrivers -eq '1')
     $cfg | Add-Member -NotePropertyName settings -NotePropertyValue ([pscustomobject]@{
-        appsSchedule    = 'Automatic'
-        checkFrequency  = $CheckFrequency
-        quietHours      = $QuietHours
-        restartMode     = $RestartMode
-        deferUpdates    = 'Off'
-        appEngine       = $AppEngine
-        autoStart       = ($AutoStart -eq '1')
+        appsSchedule       = 'Automatic'
+        checkFrequency     = $CheckFrequency
+        quietHours         = $QuietHours
+        restartMode        = $RestartMode
+        deferUpdates       = 'Off'
+        appEngine          = $AppEngine
+        autoStart          = ($AutoStart -eq '1')
+        includeStoreOffice = $(if ($storeOn -and $officeOn) { 'On' } else { 'Off' })
+        driversFirmware    = $(if ($driversOn) { 'Automatic' } else { 'Off' })
+        updateStore        = $storeOn
+        updateOffice       = $officeOn
+        updateDrivers      = $driversOn
     }) -Force
     if ($cfg.schedule) {
         $cfg.schedule.intervalHours = $interval
@@ -107,6 +121,9 @@ if (-not (Test-Path -LiteralPath $configDest)) {
         $cfg.schedule.runAtStartup = ($AutoStart -eq '1')
     }
     Write-UpdateDockAtomicJson -Path $configDest -Object $cfg
+} else {
+    $existing = Get-UpdateDockConfig -Root $DataRoot
+    Write-UpdateDockAtomicJson -Path $configDest -Object $existing
 }
 
 if (-not $SkipTask) {
