@@ -87,7 +87,7 @@ try {
     $cfg = Get-Content $configDest -Raw | ConvertFrom-Json
     if ($cfg.schedule.intervalHours) { $intervalHours = [int]$cfg.schedule.intervalHours }
 } catch {}
-$repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).Date.AddMinutes(5) -RepetitionInterval (New-TimeSpan -Hours $intervalHours) -RepetitionDuration ([TimeSpan]::MaxValue)
+$repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).Date.AddMinutes(5) -RepetitionInterval (New-TimeSpan -Hours $intervalHours)
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
 

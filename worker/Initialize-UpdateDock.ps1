@@ -192,7 +192,9 @@ if (-not $SkipTask) {
     $startup = New-ScheduledTaskTrigger -AtStartup
     $hours = 24
     if ($CheckFrequency -eq 'Weekly') { $hours = 168 }
-    $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Hours $hours) -RepetitionDuration ([TimeSpan]::MaxValue)
+    # Omit RepetitionDuration so the task repeats indefinitely. TimeSpan.MaxValue becomes
+    # Duration:P99999999DT23H59M59S, which Task Scheduler rejects as out of range.
+    $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Hours $hours)
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $taskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($startup, $repeat) -Principal $principal -Settings $taskSettings -Force | Out-Null
