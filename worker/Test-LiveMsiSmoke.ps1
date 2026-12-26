@@ -96,6 +96,24 @@ function Assert-DirectoryAcl {
     }
 }
 
+function Show-MsiLogTail {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    Write-Smoke "---- $Path (tail) ----"
+    $raw = [System.IO.File]::ReadAllBytes($Path)
+    $text = $null
+    if ($raw.Length -ge 2 -and $raw[0] -eq 0xFF -and $raw[1] -eq 0xFE) {
+        $text = [System.Text.Encoding]::Unicode.GetString($raw, 2, $raw.Length - 2)
+    } else {
+        $text = [System.Text.Encoding]::UTF8.GetString($raw)
+    }
+    $lines = $text -split "`r?`n"
+    $start = [Math]::Max(0, $lines.Count - 80)
+    for ($i = $start; $i -lt $lines.Count; $i++) { Write-Host $lines[$i] }
+    $interesting = @($lines | Where-Object { $_ -match 'Error 1722|Return value 3|CustomAction|InitializeUpdateDock|CleanupUpdateDock|1603' })
+    foreach ($line in $interesting) { Write-Host $line }
+}
+
 function Copy-SmokeLogs {
     param([string]$Destination)
     if (-not (Test-Path -LiteralPath $Destination)) {
@@ -139,6 +157,7 @@ $installProps = @(
 try {
     Write-Smoke 'Step 1: silent MSI install with custom properties'
     $installCode = Invoke-MsiexecLogged -LogPath $installLog -ArgumentList (@('/i', $MsiPath, '/qn', '/norestart') + $installProps)
+    if (-not (Test-MsiSuccess $installCode)) { Show-MsiLogTail -Path $installLog }
     Assert-True (Test-MsiSuccess $installCode) "msiexec install succeeded (got $installCode)"
 
     Write-Smoke 'Step 2: verify installed Windows artifacts'
@@ -243,6 +262,7 @@ try {
             '/i', $MsiPath, '/qn', '/norestart', 'REINSTALL=ALL', 'REINSTALLMODE=amus'
         ) + $installProps)
     }
+    if (-not (Test-MsiSuccess $reinstallCode)) { Show-MsiLogTail -Path $reinstallLog }
     Assert-True (Test-MsiSuccess $reinstallCode) "msiexec reinstall succeeded (got $reinstallCode)"
     $kept = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
     Assert-True ($kept.settings.checkFrequency -eq 'Manual') 'Upgrade kept Manual checkFrequency and did not overwrite config.json'
@@ -252,6 +272,7 @@ try {
     $uninstallCode = Invoke-MsiexecLogged -LogPath $uninstallLog -ArgumentList @(
         '/x', $MsiPath, '/qn', '/norestart'
     )
+    if (-not (Test-MsiSuccess $uninstallCode)) { Show-MsiLogTail -Path $uninstallLog }
     Assert-True (Test-MsiSuccess $uninstallCode) "msiexec uninstall succeeded (got $uninstallCode)"
     $goneTask = Get-ScheduledTask -TaskName 'UpdateDock-Worker' -ErrorAction SilentlyContinue
     Assert-True (-not $goneTask) 'Scheduled task UpdateDock-Worker was removed'

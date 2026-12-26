@@ -145,10 +145,10 @@ Public properties (Secure):
 - `UPDATEOFFICE` = `1` \| `0` (default `1`)
 - `UPDATEDRIVERS` = `1` \| `0` (default `1`)
 
-Deferred custom actions, `Impersonate="no"`:
+Install custom actions, `Impersonate="no"`, `Execute="immediate"` so Windows Installer expands `INSTALLDIR` and the public properties. Deferred Type 34 `ExeCommand` lines do not expand `[CustomActionData]` on Windows Installer, which left `powershell.exe -File` with an empty script path.
 
-- Install/upgrade: `InitializeUpdateDock` runs `worker\Initialize-UpdateDock.ps1` with the public properties. Custom actions use `Directory="System64Folder"`, which must be declared under `WindowsFolder`.
-- Uninstall: `CleanupUpdateDock` when `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`.
+- Install/upgrade: `InitializeUpdateDock` runs after `InstallFiles` and calls `worker\Initialize-UpdateDock.ps1` with the public properties. Custom actions use `Directory="System64Folder"`, which must be declared under `WindowsFolder`.
+- Uninstall: `CleanupUpdateDock` runs before `RemoveFiles` when `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`, while the worker script is still on disk.
 - Bundle worker scripts with `"../../worker/": "worker/"` so they install to `Program Files\UpdateDock\worker`. A list entry of `../../worker` is rewritten by Tauri to `_up_/_up_/worker`.
 
 Validate with `node scripts/validate-wix.mjs`. Bundle with `npm run tauri build -- --bundles msi` from `app/` on Windows.

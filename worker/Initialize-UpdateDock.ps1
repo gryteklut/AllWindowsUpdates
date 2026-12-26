@@ -31,6 +31,13 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+if ($InstallRoot) {
+    $InstallRoot = $InstallRoot.TrimEnd('\')
+    if ($InstallRoot.EndsWith('\.') -or $InstallRoot.EndsWith('.')) {
+        $InstallRoot = $InstallRoot.TrimEnd('.').TrimEnd('\')
+    }
+}
+
 $modulePath = Join-Path $PSScriptRoot 'UpdateDock.Common.psm1'
 if (-not (Test-Path -LiteralPath $modulePath)) {
     $modulePath = Join-Path (Join-Path $InstallRoot 'worker') 'UpdateDock.Common.psm1'

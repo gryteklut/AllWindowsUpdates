@@ -28,8 +28,10 @@ const required = [
   'Id="WindowsFolder"',
   'Id="System64Folder"',
   '[INSTALLDIR]\\worker\\Initialize-UpdateDock.ps1',
-  'Execute="deferred"',
+  'Execute="immediate"',
   'Impersonate="no"',
+  'After="InstallFiles"',
+  'Before="RemoveFiles"',
   'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE',
   "{{product_name}}",
   "{{resources}}",
@@ -55,7 +57,7 @@ if (opens !== 1 || closes !== 1) {
 }
 
 if (!xml.includes('Id="InitializeUpdateDock"') || !xml.includes('Id="CleanupUpdateDock"')) {
-  console.error("FAIL: missing deferred custom actions");
+  console.error("FAIL: missing install custom actions");
   failed = true;
 }
 
