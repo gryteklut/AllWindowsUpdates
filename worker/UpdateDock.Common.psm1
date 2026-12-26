@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Shared UpdateDock helpers: paths, winget discovery, policy, state I/O, process detection.

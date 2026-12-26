@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Bridge UpdateDock deferral choices into a WAU pre-install/upgrade mod.

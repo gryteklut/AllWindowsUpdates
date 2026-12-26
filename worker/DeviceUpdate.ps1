@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Detects Dell / Lenovo / HP driver and firmware updates and writes device-state.json.

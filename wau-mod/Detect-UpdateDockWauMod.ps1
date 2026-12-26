@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 $exe = Join-Path ${env:ProgramFiles} 'UpdateDock\UpdateDock.exe'
 $config = 'C:\ProgramData\UpdateDock\config.json'
 if ((Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $config)) {

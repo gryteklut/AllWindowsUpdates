@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     UpdateDock SYSTEM worker. Discovers winget, applies policy, upgrades silently,

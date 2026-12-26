@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Updates Microsoft Store apps and Microsoft 365 / Office Click-to-Run.

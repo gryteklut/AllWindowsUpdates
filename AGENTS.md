@@ -22,7 +22,7 @@ Runtime files: `C:\ProgramData\UpdateDock\state.json`, `windows-state.json`, `st
 
 The standalone path is meant to be quieter and more reliable than Winget-AutoUpdate on real Windows 11 machines. Failures, skips, cooldowns, and pre-flight holds stay in logs and state files. The flyout remains success-only and jargon-free.
 
-Helpers live in `worker/UpdateDock.Hardening.ps1`, dot-sourced by `UpdateDock.Common.psm1`. `UpdateDock.Worker.ps1` runs as `SYSTEM`. `UpdateDock.UserWorker.ps1` runs unelevated in the logged-on user session.
+Helpers live in `worker/UpdateDock.Hardening.ps1`, dot-sourced by `UpdateDock.Common.psm1`. `UpdateDock.Worker.ps1` runs as `SYSTEM`. `UpdateDock.UserWorker.ps1` runs unelevated in the logged-on user session. Worker scripts are UTF-8 with BOM so Windows PowerShell 5.1 can parse localized winget text; a UTF-8 file without BOM is read as the ANSI code page and can fail on characters such as `█` or `à`.
 
 ### Discovery and winget resolution
 

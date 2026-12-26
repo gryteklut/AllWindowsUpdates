@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Intune Win32 detection script. Exit 0 + STDOUT means detected.

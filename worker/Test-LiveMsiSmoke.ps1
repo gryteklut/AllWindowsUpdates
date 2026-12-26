@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Live Windows MSI and worker smoke test for GitHub Actions windows-latest.

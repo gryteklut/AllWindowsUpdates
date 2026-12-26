@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 BeforeAll {
     $script:ModRoot = Split-Path $PSScriptRoot -Parent
     $script:TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("updatedock-wau-" + [guid]::NewGuid().ToString('n'))

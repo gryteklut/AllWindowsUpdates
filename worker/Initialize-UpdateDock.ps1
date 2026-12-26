@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     MSI deferred SYSTEM custom action. Creates ProgramData, ACLs, upgrade-safe config,

@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 BeforeAll {
     $script:Module = Join-Path (Split-Path $PSScriptRoot -Parent) 'UpdateDock.Common.psm1'
     Import-Module $script:Module -Force

@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Reads Windows Update Agent COM, reboot-pending keys, pause expiry, and Active Hours.

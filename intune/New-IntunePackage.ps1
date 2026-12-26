@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Stage an Intune Win32 payload and, when IntuneWinAppUtil.exe is available, produce a .intunewin.

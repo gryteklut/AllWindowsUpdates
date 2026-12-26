@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Reliability, security, and Windows 11 edge-case helpers for the standalone worker.
@@ -302,7 +302,9 @@ function Test-UpdateDockWingetNoiseLine {
     if ([string]::IsNullOrWhiteSpace($Line)) { return $true }
     $trim = $Line.Trim()
     if ($trim -match '^[-\\|/]+$') { return $true }
-    if ($trim -match '[█▒░▓]') { return $true }
+    foreach ($code in 0x2588, 0x2592, 0x2591, 0x2593) {
+        if ($trim.IndexOf([char]$code) -ge 0) { return $true }
+    }
     if ($trim -match '(?i)^\d+(\.\d+)?\s*(KB|MB|GB|B)\s*/') { return $true }
     if ($trim -match '(?i)upgrades? available|oppgraderinger|aktualisierungen|mises à jour|actualizaciones') { return $true }
     if ($trim -match '(?i)^no applicable|^ingen |^keine ') { return $true }
@@ -396,7 +398,7 @@ function ConvertFrom-UpdateDockWingetTable {
             $avail = $line.Substring($availStart, [Math]::Max(0, $end - $availStart)).Trim()
         }
         if (-not $id) { continue }
-        if ($id -match '[…]' -or $id.EndsWith('...') -or $id.Contains([string][char]0x2026)) { continue }
+        if ($id.EndsWith('...') -or $id.Contains([string][char]0x2026)) { continue }
         if (-not (Test-UpdateDockPackageId -PackageId $id)) { continue }
         if (-not $avail) { continue }
         if (-not $ver) { $ver = 'Unknown' }

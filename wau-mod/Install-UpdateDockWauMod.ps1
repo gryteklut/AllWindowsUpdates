@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Install UpdateDock as a GUI mod on an existing Winget-AutoUpdate deployment.
