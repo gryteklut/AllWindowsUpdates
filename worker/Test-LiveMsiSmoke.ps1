@@ -243,11 +243,12 @@ try {
     if (Test-Path -LiteralPath $workerOut) { Get-Content -LiteralPath $workerOut | ForEach-Object { Write-Host $_ } }
     $errText = ''
     if (Test-Path -LiteralPath $workerErr) {
-        $errText = Get-Content -LiteralPath $workerErr -Raw
+        $rawErr = Get-Content -LiteralPath $workerErr -Raw
+        if ($null -ne $rawErr) { $errText = [string]$rawErr }
         if ($errText) { Write-Host $errText }
     }
     Assert-True ($workerCode -eq 0) "Installed worker exit code is 0 (got $workerCode)"
-    Assert-True ($errText -notmatch '(?i)exception|parsererror|is not recognized') 'Worker stderr has no unhandled exceptions'
+    Assert-True (-not ($errText -match '(?i)exception|parsererror|is not recognized')) 'Worker stderr has no unhandled exceptions'
     Assert-True (Test-Path -LiteralPath $statePath) 'Worker wrote state.json'
     $tmpLeft = @(Get-ChildItem -LiteralPath $dataRoot -Filter '*.tmp' -ErrorAction SilentlyContinue)
     Assert-True ($tmpLeft.Count -eq 0) 'Atomic state write left no temp files'
