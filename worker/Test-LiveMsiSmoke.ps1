@@ -123,6 +123,15 @@ function Copy-SmokeLogs {
     if (Test-Path -LiteralPath $dataLogs) {
         Copy-Item -Path (Join-Path $dataLogs '*') -Destination $Destination -Force -ErrorAction SilentlyContinue
     }
+    foreach ($extra in @(
+        (Join-Path $env:SystemRoot 'Temp\UpdateDock-init.log'),
+        (Join-Path $env:SystemRoot 'Temp\UpdateDock-install.json'),
+        (Join-Path ([System.IO.Path]::GetTempPath()) 'UpdateDock-init.log')
+    )) {
+        if (Test-Path -LiteralPath $extra) {
+            Copy-Item -LiteralPath $extra -Destination $Destination -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Stop-UpdateDockTasks {
@@ -157,7 +166,17 @@ $installProps = @(
 try {
     Write-Smoke 'Step 1: silent MSI install with custom properties'
     $installCode = Invoke-MsiexecLogged -LogPath $installLog -ArgumentList (@('/i', $MsiPath, '/qn', '/norestart') + $installProps)
-    if (-not (Test-MsiSuccess $installCode)) { Show-MsiLogTail -Path $installLog }
+    if (-not (Test-MsiSuccess $installCode)) {
+        Show-MsiLogTail -Path $installLog
+        $initLog = Join-Path $env:SystemRoot 'Temp\UpdateDock-init.log'
+        if (-not (Test-Path -LiteralPath $initLog)) {
+            $initLog = Join-Path ([System.IO.Path]::GetTempPath()) 'UpdateDock-init.log'
+        }
+        if (Test-Path -LiteralPath $initLog) {
+            Write-Smoke '---- UpdateDock-init.log ----'
+            Get-Content -LiteralPath $initLog | ForEach-Object { Write-Host $_ }
+        }
+    }
     Assert-True (Test-MsiSuccess $installCode) "msiexec install succeeded (got $installCode)"
 
     Write-Smoke 'Step 2: verify installed Windows artifacts'

@@ -47,18 +47,25 @@
         <Property Id="UPDATEOFFICE" Value="1" Secure="yes" />
         <Property Id="UPDATEDRIVERS" Value="1" Secure="yes" />
 
-        <!-- Immediate SYSTEM actions so MSI can expand INSTALLDIR and the public properties.
-             Deferred Type 34 ExeCommand does not expand [CustomActionData] on Windows Installer. -->
-        <CustomAction Id="InitializeUpdateDock"
+        <!-- Immediate action expands MSI properties into a temp JSON file.
+             Deferred actions cannot expand [CustomActionData] or [INSTALLDIR] in Type 34 ExeCommand,
+             so they run from INSTALLDIR with a relative script path after InstallFiles. -->
+        <CustomAction Id="WriteInstallProps"
                       Directory="System64Folder"
-                      ExeCommand="WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[INSTALLDIR]\worker\Initialize-UpdateDock.ps1&quot; -InstallRoot &quot;[INSTALLDIR].&quot; -DataRoot &quot;C:\ProgramData\UpdateDock&quot; -AppEngine [APPENGINE] -CheckFrequency [CHECKFREQUENCY] -QuietHours [QUIETHOURS] -RestartMode [RESTARTMODE] -AutoStart [AUTOSTART] -UpdateStore [UPDATESTORE] -UpdateOffice [UPDATEOFFICE] -UpdateDrivers [UPDATEDRIVERS]"
+                      ExeCommand="WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command &quot;$o=[ordered]@{AppEngine='[APPENGINE]';CheckFrequency='[CHECKFREQUENCY]';QuietHours='[QUIETHOURS]';RestartMode='[RESTARTMODE]';AutoStart='[AUTOSTART]';UpdateStore='[UPDATESTORE]';UpdateOffice='[UPDATEOFFICE]';UpdateDrivers='[UPDATEDRIVERS]'}; ($o | ConvertTo-Json -Compress) | Set-Content -LiteralPath (Join-Path $env:SystemRoot 'Temp\UpdateDock-install.json') -Encoding UTF8&quot;"
                       Execute="immediate"
                       Impersonate="no"
                       Return="check" />
+        <CustomAction Id="InitializeUpdateDock"
+                      Directory="INSTALLDIR"
+                      ExeCommand="C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File worker\Initialize-UpdateDock.ps1"
+                      Execute="deferred"
+                      Impersonate="no"
+                      Return="check" />
         <CustomAction Id="CleanupUpdateDock"
-                      Directory="System64Folder"
-                      ExeCommand="WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[INSTALLDIR]\worker\Initialize-UpdateDock.ps1&quot; -Uninstall -DataRoot &quot;C:\ProgramData\UpdateDock&quot;"
-                      Execute="immediate"
+                      Directory="INSTALLDIR"
+                      ExeCommand="C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File worker\Initialize-UpdateDock.ps1 -Uninstall -DataRoot C:\ProgramData\UpdateDock"
+                      Execute="deferred"
                       Impersonate="no"
                       Return="check" />
 
@@ -427,6 +434,7 @@
         </InstallExecuteSequence>
 
         <InstallExecuteSequence>
+            <Custom Action="WriteInstallProps" Before="InstallInitialize">NOT REMOVE</Custom>
             <Custom Action="InitializeUpdateDock" After="InstallFiles">NOT REMOVE</Custom>
             <Custom Action="CleanupUpdateDock" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
         </InstallExecuteSequence>

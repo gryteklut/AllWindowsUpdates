@@ -145,10 +145,11 @@ Public properties (Secure):
 - `UPDATEOFFICE` = `1` \| `0` (default `1`)
 - `UPDATEDRIVERS` = `1` \| `0` (default `1`)
 
-Install custom actions, `Impersonate="no"`, `Execute="immediate"` so Windows Installer expands `INSTALLDIR` and the public properties. Deferred Type 34 `ExeCommand` lines do not expand `[CustomActionData]` on Windows Installer, which left `powershell.exe -File` with an empty script path.
+Install custom actions use `Impersonate="no"`. Immediate Type 34 actions can expand MSI properties, but they run while the execute sequence is still being built, before deferred `InstallFiles` copies scripts. Deferred Type 34 `ExeCommand` lines do not expand `[CustomActionData]` or `[INSTALLDIR]`.
 
-- Install/upgrade: `InitializeUpdateDock` runs after `InstallFiles` and calls `worker\Initialize-UpdateDock.ps1` with the public properties. Custom actions use `Directory="System64Folder"`, which must be declared under `WindowsFolder`.
-- Uninstall: `CleanupUpdateDock` runs before `RemoveFiles` when `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`, while the worker script is still on disk.
+- `WriteInstallProps` runs immediately and writes the public MSI properties to `%SystemRoot%\Temp\UpdateDock-install.json`.
+- Install/upgrade: deferred `InitializeUpdateDock` runs after `InstallFiles` from `Directory="INSTALLDIR"` with `-File worker\Initialize-UpdateDock.ps1`. `System64Folder` must be declared under `WindowsFolder` for the property writer.
+- Uninstall: deferred `CleanupUpdateDock` runs before `RemoveFiles` when `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`, while the worker script is still on disk.
 - Bundle worker scripts with `"../../worker/": "worker/"` so they install to `Program Files\UpdateDock\worker`. A list entry of `../../worker` is rewritten by Tauri to `_up_/_up_/worker`.
 
 Validate with `node scripts/validate-wix.mjs`. Bundle with `npm run tauri build -- --bundles msi` from `app/` on Windows.

@@ -120,3 +120,5 @@ jobs:
             worker-live.log
             worker-live.err.log
             programdata-logs/
+            C:\Windows\Temp\UpdateDock-init.log
+            C:\Windows\Temp\UpdateDock-install.json

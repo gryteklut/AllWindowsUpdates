@@ -31,12 +31,51 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$tempRoot = [System.IO.Path]::GetTempPath()
+if ($env:SystemRoot) { $tempRoot = Join-Path $env:SystemRoot 'Temp' }
+$initLog = Join-Path $tempRoot 'UpdateDock-init.log'
+function Write-InitLog {
+    param([string]$Message)
+    try {
+        Add-Content -LiteralPath $initLog -Value ("[{0}] {1}" -f [datetime]::UtcNow.ToString('s'), $Message) -Encoding UTF8
+    } catch {}
+}
+
+trap {
+    try {
+        Add-Content -LiteralPath $initLog -Value ("[{0}] {1}" -f [datetime]::UtcNow.ToString('s'), $_.Exception.Message) -Encoding UTF8
+    } catch {}
+    break
+}
+
+$propsFile = Join-Path $tempRoot 'UpdateDock-install.json'
+if (-not $Uninstall -and (Test-Path -LiteralPath $propsFile)) {
+    try {
+        $msiProps = Get-Content -LiteralPath $propsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $PSBoundParameters.ContainsKey('AppEngine') -and $msiProps.AppEngine) { $AppEngine = [string]$msiProps.AppEngine }
+        if (-not $PSBoundParameters.ContainsKey('CheckFrequency') -and $msiProps.CheckFrequency) { $CheckFrequency = [string]$msiProps.CheckFrequency }
+        if (-not $PSBoundParameters.ContainsKey('QuietHours') -and $msiProps.QuietHours) { $QuietHours = [string]$msiProps.QuietHours }
+        if (-not $PSBoundParameters.ContainsKey('RestartMode') -and $msiProps.RestartMode) { $RestartMode = [string]$msiProps.RestartMode }
+        if (-not $PSBoundParameters.ContainsKey('AutoStart') -and $msiProps.AutoStart) { $AutoStart = [string]$msiProps.AutoStart }
+        if (-not $PSBoundParameters.ContainsKey('UpdateStore') -and $msiProps.UpdateStore) { $UpdateStore = [string]$msiProps.UpdateStore }
+        if (-not $PSBoundParameters.ContainsKey('UpdateOffice') -and $msiProps.UpdateOffice) { $UpdateOffice = [string]$msiProps.UpdateOffice }
+        if (-not $PSBoundParameters.ContainsKey('UpdateDrivers') -and $msiProps.UpdateDrivers) { $UpdateDrivers = [string]$msiProps.UpdateDrivers }
+        Write-InitLog "Loaded MSI properties CheckFrequency=$CheckFrequency QuietHours=$QuietHours RestartMode=$RestartMode"
+    } catch {
+        Write-InitLog "Could not read MSI properties: $($_.Exception.Message)"
+    }
+}
+
+if ((Split-Path $PSScriptRoot -Leaf) -eq 'worker' -and -not $PSBoundParameters.ContainsKey('InstallRoot')) {
+    $InstallRoot = Split-Path $PSScriptRoot -Parent
+}
 if ($InstallRoot) {
     $InstallRoot = $InstallRoot.TrimEnd('\')
     if ($InstallRoot.EndsWith('\.') -or $InstallRoot.EndsWith('.')) {
         $InstallRoot = $InstallRoot.TrimEnd('.').TrimEnd('\')
     }
 }
+Write-InitLog "InstallRoot=$InstallRoot Uninstall=$Uninstall"
 
 $modulePath = Join-Path $PSScriptRoot 'UpdateDock.Common.psm1'
 if (-not (Test-Path -LiteralPath $modulePath)) {
