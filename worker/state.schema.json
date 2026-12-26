@@ -73,7 +73,8 @@
         "phase": { "type": "string" },
         "bytesPerSecond": { "type": ["number", "null"], "minimum": 0 },
         "logFile": { "type": ["string", "null"] },
-        "source": { "type": "string", "enum": ["winget", "store", "office", "device"] }
+        "source": { "type": "string", "enum": ["winget", "store", "office", "device"] },
+        "scope": { "type": "string", "enum": ["machine", "user"] }
       }
     },
     "waitingItem": {

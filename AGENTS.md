@@ -10,13 +10,85 @@ One Windows 11 tray flyout covers **Apps**, **Windows**, and **Device**.
 | --- | --- | --- |
 | Flyout | `app/` | Tauri v2 + React. Native tray popover, plus a Vite browser preview of the same UI. |
 | Rust shell | `app/src-tauri/` | Tray, flyout glass, state merge, WAU detection (`app/src-tauri/src/wau.rs`), Windows Update state (`app/src-tauri/src/windows.rs`). |
-| Apps engine | `worker/` + `wau-mod/` | Prefer Winget-AutoUpdate when present (`updates.log`, Policies/local registry, `WAU_ListPath`). Leave `excluded_apps.txt` untouched. Silence native WAU toasts. Otherwise run the standalone Winget `SYSTEM` worker. Store apps use `winget upgrade --source msstore`, with a silent Store scan fallback. Microsoft 365 uses `OfficeC2RClient.exe /update user displaylevel=false forceappshutdown=false` and never closes Office. |
+| Apps engine | `worker/` + `wau-mod/` | Prefer Winget-AutoUpdate when present (`updates.log`, Policies/local registry, `WAU_ListPath`). Leave `excluded_apps.txt` untouched. Silence native WAU toasts. Otherwise run the standalone Winget `SYSTEM` worker plus the unprivileged user-scope worker. Store apps use `winget upgrade --source msstore`, with a silent Store scan fallback. Microsoft 365 uses `OfficeC2RClient.exe /update user displaylevel=false forceappshutdown=false` and never closes Office. |
 | Windows engine | `worker/WindowsUpdate.ps1` | Windows Update Agent COM, `RebootRequired` / `RebootPending`, `PauseUpdatesExpiryTime` (+24h for Defer 1 day), Active Hours. |
 | Device engine | `worker/DeviceUpdate.ps1` | Detect `Win32_ComputerSystem.Manufacturer`. Dell → `dcu-cli.exe`. Lenovo → `LSUClient`. HP → `HPImageAssistant.exe`. Other vendors and VMs no-op. The Device section stays hidden unless a driver or firmware update is actively running. |
-| Setup | `worker/Initialize-UpdateDock.ps1` | MSI deferred `SYSTEM` action. Creates `C:\ProgramData\UpdateDock` with ACLs, writes upgrade-safe `config.json`, registers the unified `SYSTEM` task, and cleans up on uninstall. |
+| Setup | `worker/Initialize-UpdateDock.ps1` | MSI deferred `SYSTEM` action. Creates `C:\ProgramData\UpdateDock` with ACLs, writes upgrade-safe `config.json`, registers the unified `SYSTEM` task and the limited `UpdateDock-UserWorker` logon task, and cleans up on uninstall. |
 | Installer | `app/src-tauri/wix/main.wxs` | WiX fragment used by Tauri (`bundle.windows.wix.template`). |
 
-Runtime files: `C:\ProgramData\UpdateDock\state.json`, `windows-state.json`, `store-office-state.json`, `device-state.json`, `config.json`, `logs\`, `signals\`.
+Runtime files: `C:\ProgramData\UpdateDock\state.json`, `windows-state.json`, `store-office-state.json`, `device-state.json`, `user-scope-state.json`, `user-scope-request.json`, `circuit-breaker.json`, `config.json`, `logs\`, `signals\`, `mods\`, `list-cache\`.
+
+## Standalone worker hardening
+
+The standalone path is meant to be quieter and more reliable than Winget-AutoUpdate on real Windows 11 machines. Failures, skips, cooldowns, and pre-flight holds stay in logs and state files. The flyout remains success-only and jargon-free.
+
+Helpers live in `worker/UpdateDock.Hardening.ps1`, dot-sourced by `UpdateDock.Common.psm1`. `UpdateDock.Worker.ps1` runs as `SYSTEM`. `UpdateDock.UserWorker.ps1` runs unelevated in the logged-on user session.
+
+### Discovery and winget resolution
+
+- `Find-UpdateDockWinget` enumerates `Microsoft.DesktopAppInstaller_*`, parses the folder version as `[version]` (so `1.10` beats `1.9`), prefers the current architecture (`x64` or `arm64`), and accepts a candidate only after `winget --version` succeeds within 20 seconds.
+- Upgrade discovery prefers `Microsoft.WinGet.Client` / `Get-WinGetPackage` when that module is installed.
+- The CLI fallback sets UTF-8 console output, asks for `--include-unknown`, retries without that flag on older winget builds, and runs `winget source update` when the output or HRESULT looks like a stale or broken source.
+- The table parser finds columns from localized headers (English, Norwegian, German, and similar), ignores spinner and progress lines, keeps `Unknown` installed versions, and drops truncated IDs that end in `…` or `...`.
+
+### Dual scope
+
+- The `SYSTEM` worker upgrades machine-scope packages with `--scope machine`.
+- Typical per-user apps (Slack, Discord, Spotify) and packages discovered as user scope are written to `user-scope-request.json`. Visual Studio Code is not assumed to be user-scope, because many installs are machine-wide.
+- After the `SYSTEM` mutex is released, the worker starts `UpdateDock-UserWorker`. That task also runs at logon as `Users` / Limited and upgrades with `--scope user`. Open apps are left running.
+
+### Install supervision
+
+- Each installer has a watchdog (default 15 minutes, `policy.installTimeoutMinutes`). On timeout the worker kills the process tree, including children, and continues the queue.
+- Exit-code classes:
+  - `0` success
+  - `3010` / `1641` and winget reboot HRESULTs (`0x8A150109`–`0x8A15010B`) success, then `windows-state.json` becomes `restart_tonight`
+  - `1618` exponential backoff retry
+  - `-1978335189` (`UPDATE_NOT_APPLICABLE`) and `-1978335212` (`NO_APPLICABLE_INSTALLER`) skipped, with a 24 hour hold so they do not retry every cycle
+  - three consecutive failures open a 24 hour per-package circuit breaker in `circuit-breaker.json`
+- WAU-compatible hooks: `mods\<AppId>-preinstall.ps1` and `mods\<AppId>-installed.ps1` under ProgramData or the worker folder. Hooks have a 60 second timeout. A failed preinstall skips that package only. Built-in silent open-app deferral still runs first. User processes are never killed.
+
+### Pre-flight, concurrency, and trust boundaries
+
+- Metered networks skip downloads unless the user clicks Refresh (`check_now`).
+- Battery below `policy.batterySkipBelow` (default 20%) skips firmware, driver, and other heavy installs.
+- One named mutex, `Global\AllWindowsUpdatesWorkerMutex`, covers both workers. Acquire uses `WaitOne`; release and dispose run in `finally`.
+- Package IDs from config, registry lists, and remote lists must match `^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$` and must not contain `..`. Policy wildcards may also use `*` and `?`.
+- Remote `ListPath` and `centralConfigUrl` values must be HTTPS. `http://` is rejected. Offline fetches fall back to `list-cache\` or `central-config-cache.json`.
+- Logs rotate at 1 MB and prune after 30 days.
+- `state.json` and sibling JSON files still write through a unique temp file plus replace, with retries if a reader briefly holds the destination.
+
+## Review findings
+
+### Pass 1 — architectural audit
+
+The previous standalone worker already sorted DesktopAppInstaller folders with `[version]`, wrote state atomically, and deferred open apps. It still lost to WAU-class field failures in these places:
+
+- `winget.exe` was not architecture-aware, was not proven with `--version`, and did not heal stale sources.
+- Table parsing assumed English `Id` / `Version` / `Available` headers and kept truncated IDs.
+- Discovery ignored `Microsoft.WinGet.Client` and `--include-unknown`.
+- `SYSTEM` had no safe user-scope path for per-user apps.
+- A hung installer could block the queue forever. Exit `3010` was treated as failure. `1618` was not retried. Not-applicable HRESULTs could be retried every cycle.
+- There was no metered-network or low-battery guard, no single-instance mutex, no package-ID allowlist, no HTTPS rule for remote lists, no log cap, and no standalone `mods\` hooks.
+
+Pass 1 implemented the upgrades listed above and kept the flyout unchanged.
+
+### Pass 2 — adversarial self-review
+
+Pass 2 re-read the new worker against Windows PowerShell 5.1, races, and injection:
+
+- No `??`, `?:`, `ForEach-Object -Parallel`, or `ConvertFrom-Json -AsHashtable`. HTTPS fetches use `Invoke-WebRequest -UseBasicParsing`.
+- `exit` inside `try` would skip `finally` on Windows PowerShell 5.1, so both workers `return` and release the mutex in `finally`. The user-scope task starts only after the `SYSTEM` mutex is released.
+- `winget --version` now uses the same watchdog as installs, so a wedged App Installer binary cannot stall resolution.
+- Older winget builds that reject `--include-unknown` fall back to the classic query.
+- Visual Studio Code was removed from the hard-coded user-scope list so machine-wide installs still upgrade as `SYSTEM`. A machine upgrade that returns not-applicable is handed to the user worker.
+- Skip HRESULTs now take the 24 hour hold. The earlier pass treated skip as a non-failure that could be rediscovered immediately.
+- Central-config overlay cannot turn `killRunningApps` back on.
+- Log and mod paths are resolved with a package-ID allowlist plus an “inside this directory” check, so `..\` cannot escape `logs\` or `mods\`.
+- HTTP `ListPath` values are ignored; HTTPS lists use the local cache when the network is down.
+- Linux Pester cannot observe Win32 exit `1618` because POSIX statuses are 8-bit, so the retry loop is tested through `Invoke-UpdateDockRetryableAction` with synthetic 1618 results.
+
+UI files were not changed in this sprint.
 
 ## UX and design (non-negotiable)
 

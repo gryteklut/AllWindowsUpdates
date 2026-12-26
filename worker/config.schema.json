@@ -61,7 +61,11 @@
         "killRunningApps": {
           "type": "boolean",
           "description": "Must remain false. UpdateDock never terminates user processes."
-        }
+        },
+        "installTimeoutMinutes": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "batterySkipBelow": { "type": "integer", "minimum": 5, "maximum": 80 },
+        "circuitBreakerFailures": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "circuitBreakerHours": { "type": "integer", "minimum": 1, "maximum": 168 }
       }
     },
     "ui": {

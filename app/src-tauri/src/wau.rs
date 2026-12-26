@@ -153,19 +153,58 @@ pub fn read_policy(paths: &WauPaths) -> WauPolicy {
     policy
 }
 
+fn is_safe_package_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    if bytes.is_empty() || bytes.len() > 128 {
+        return false;
+    }
+    if id.contains("..") {
+        return false;
+    }
+    if !bytes[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
+}
+
+fn cached_list_root() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(data) = std::env::var("UPDATEDOCK_DATA") {
+        candidates.push(PathBuf::from(data).join("list-cache"));
+    }
+    candidates.push(PathBuf::from(r"C:\ProgramData\UpdateDock\list-cache"));
+    candidates.into_iter().find(|path| path.is_dir())
+}
+
 fn resolve_list_root(paths: &WauPaths, list_path: Option<&str>) -> PathBuf {
     if let Some(raw) = list_path {
         let trimmed = raw.trim();
-        if !trimmed.is_empty() && !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
-            let path = PathBuf::from(trimmed);
-            if path.is_dir() {
-                return path;
-            }
-            if let Some(parent) = path.parent() {
-                if parent.exists() {
-                    return parent.to_path_buf();
+        if !trimmed.is_empty() {
+            let lower = trimmed.to_ascii_lowercase();
+            if lower.starts_with("http://") {
+                // Reject cleartext remote lists. Prefer a previously cached copy.
+            } else if lower.starts_with("https://") {
+                if let Some(cache) = cached_list_root() {
+                    return cache;
+                }
+            } else {
+                let path = PathBuf::from(trimmed);
+                if path.is_dir() {
+                    return path;
+                }
+                if let Some(parent) = path.parent() {
+                    if parent.exists() {
+                        return parent.to_path_buf();
+                    }
                 }
             }
+        }
+    }
+    if let Some(cache) = cached_list_root() {
+        if cache.join("excluded_apps.txt").exists() || cache.join("included_apps.txt").exists() {
+            return cache;
         }
     }
     if paths.data_root.join("excluded_apps.txt").exists() {
@@ -180,7 +219,7 @@ fn read_id_list(path: &Path) -> Vec<String> {
         .unwrap_or_default()
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter(|line| !line.is_empty() && !line.starts_with('#') && is_safe_package_id(line))
         .map(ToOwned::to_owned)
         .collect()
 }
@@ -728,6 +767,33 @@ mod tests {
         let ids = read_id_list(&list);
         assert_eq!(ids, vec!["Microsoft.Teams", "Google.Chrome", "Docker.DockerDesktop"]);
         assert_eq!(fs::read_to_string(&list).unwrap(), before);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_injected_package_ids_and_http_list_paths() {
+        assert!(is_safe_package_id("Mozilla.Firefox"));
+        assert!(is_safe_package_id("Notepad++.Notepad++"));
+        assert!(!is_safe_package_id("Mozilla.Firefox; calc"));
+        assert!(!is_safe_package_id("..\\Windows"));
+        assert!(!is_safe_package_id("foo/bar"));
+
+        let dir = std::env::temp_dir().join(format!("wau-inject-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let list = dir.join("excluded_apps.txt");
+        fs::write(&list, "Mozilla.Firefox\nGoogle.Chrome & calc\n# keep\nSlackTechnologies.Slack\n").unwrap();
+        let ids = read_id_list(&list);
+        assert_eq!(ids, vec!["Mozilla.Firefox", "SlackTechnologies.Slack"]);
+
+        let paths = WauPaths {
+            install_root: dir.clone(),
+            data_root: dir.clone(),
+            log_file: dir.join("logs").join("updates.log"),
+            mods_dir: dir.join("mods"),
+        };
+        fs::write(dir.join("excluded_apps.txt"), "Microsoft.Teams\n").unwrap();
+        let http_root = resolve_list_root(&paths, Some("http://example.invalid/lists"));
+        assert_eq!(http_root, dir);
         let _ = fs::remove_dir_all(&dir);
     }
 

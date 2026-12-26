@@ -100,6 +100,16 @@ try {
 
     $queue = @()
     $winget = Find-UpdateDockWinget
+    $batterySkip = 20
+    if ($config.policy -and $null -ne $config.policy.batterySkipBelow) { $batterySkip = [int]$config.policy.batterySkipBelow }
+    $preflight = Get-UpdateDockPreflight -BatterySkipBelow $batterySkip
+    if ($Install -and -not $preflight.AllowHeavy) {
+        Write-StoreOfficeLog "Skipping Store and Office installs ($($preflight.Reason))."
+        $Install = $false
+    }
+    $timeoutMin = 15
+    if ($config.policy -and $config.policy.installTimeoutMinutes) { $timeoutMin = [int]$config.policy.installTimeoutMinutes }
+    $timeoutSec = [Math]::Max(60, $timeoutMin * 60)
 
     if ($storeOn) {
         $storeItems = @()
@@ -159,9 +169,12 @@ try {
         $ok = $true
         try {
             if ($item.source -eq 'store' -and $winget) {
-                $result = Invoke-UpdateDockWingetUpgrade -WingetPath $winget -PackageId $item.packageId -Source 'msstore'
+                $result = Invoke-UpdateDockWingetUpgrade -WingetPath $winget -PackageId $item.packageId -Source 'msstore' -TimeoutSec $timeoutSec
                 Write-StoreOfficeLog $result.Output
-                if ($result.ExitCode -ne 0) { $ok = $false }
+                $class = [string]$result.Class
+                if ($result.TimedOut) { $class = 'failed' }
+                if ($class -eq 'reboot') { Set-UpdateDockRestartTonight -Root $paths.Root }
+                if ($class -notin @('success', 'reboot', 'skipped')) { $ok = $false }
             } elseif ($item.source -eq 'office' -and $officeClient -and -not $officeDeferred) {
                 if (Test-UpdateDockOfficeRunning) {
                     Write-StoreOfficeLog 'Office opened during the run; leaving it alone.'
@@ -171,10 +184,13 @@ try {
                     Write-UpdateDockAtomicJson -Path $statePath -Object (New-StoreOfficeState -Queue $queue)
                     continue
                 }
-                $args = Get-UpdateDockOfficeUpdateArgs
-                $output = & $officeClient @args 2>&1 | Out-String
-                Write-StoreOfficeLog $output
-                if ($LASTEXITCODE -ne 0) { $ok = $false }
+                $officeArgs = Get-UpdateDockOfficeUpdateArgs
+                $officeRun = Invoke-UpdateDockProcess -FilePath $officeClient -ArgumentList $officeArgs -TimeoutSec $timeoutSec
+                Write-StoreOfficeLog $officeRun.Output
+                $officeClass = Get-UpdateDockExitClass -ExitCode $officeRun.ExitCode
+                if ($officeRun.TimedOut) { $officeClass = 'failed' }
+                if ($officeClass -eq 'reboot') { Set-UpdateDockRestartTonight -Root $paths.Root }
+                if ($officeClass -notin @('success', 'reboot', 'skipped')) { $ok = $false }
             }
         } catch {
             $ok = $false

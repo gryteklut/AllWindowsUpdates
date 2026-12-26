@@ -149,7 +149,8 @@ Describe 'Microsoft 365 update arguments' {
 Describe 'Store catalog source' {
     It 'passes the Microsoft Store source through winget helpers' {
         $module = Get-Content -LiteralPath $script:Module -Raw
-        $module | Should -Match '--source'
+        $hardening = Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'UpdateDock.Hardening.ps1') -Raw
+        ($module + $hardening) | Should -Match '--source'
         $store = Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'StoreOffice.ps1') -Raw
         $store | Should -Match "Source 'msstore'"
         $store | Should -Match 'Microsoft 365'

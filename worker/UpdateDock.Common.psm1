@@ -60,7 +60,7 @@ function Initialize-UpdateDockDirectories {
     [CmdletBinding()]
     param([string]$Root)
     $p = Get-UpdateDockPaths -Root $Root
-    foreach ($dir in @($p.Root, $p.Logs, $p.Signals)) {
+    foreach ($dir in @($p.Root, $p.Logs, $p.Signals, (Join-Path $p.Root 'mods'), (Join-Path $p.Root 'list-cache'))) {
         if (-not (Test-Path -LiteralPath $dir)) {
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
         }
@@ -68,11 +68,90 @@ function Initialize-UpdateDockDirectories {
     return $p
 }
 
+function Get-UpdateDockDesktopAppInstallerInfo {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$FolderName)
+    if ($FolderName -match '^Microsoft\.DesktopAppInstaller_([0-9]+(?:\.[0-9]+){1,3})_(x64|arm64|x86)_') {
+        try {
+            return [pscustomobject]@{
+                Name    = $FolderName
+                Version = [version]$Matches[1]
+                Arch    = $Matches[2]
+            }
+        } catch {
+            return $null
+        }
+    }
+    return $null
+}
+
+function Get-UpdateDockPreferredArchitecture {
+    [CmdletBinding()]
+    param([string]$Architecture)
+    $raw = $Architecture
+    if (-not $raw) { $raw = $env:PROCESSOR_ARCHITECTURE }
+    if (-not $raw) { $raw = $env:PROCESSOR_ARCHITEW6432 }
+    switch -Regex ([string]$raw) {
+        'ARM64' { return 'arm64' }
+        'AMD64|X64|x86_64' { return 'x64' }
+        'X86' { return 'x86' }
+        default { return 'x64' }
+    }
+}
+
+function Select-UpdateDockWingetCandidate {
+    [CmdletBinding()]
+    param(
+        [array]$Candidates,
+        [string]$Architecture
+    )
+    $want = Get-UpdateDockPreferredArchitecture -Architecture $Architecture
+    $parsed = @()
+    foreach ($c in @($Candidates)) {
+        if (-not $c) { continue }
+        $info = $null
+        if ($c.Name) { $info = Get-UpdateDockDesktopAppInstallerInfo -FolderName ([string]$c.Name) }
+        if (-not $info -and $c.Version -and $c.Arch) {
+            try {
+                $info = [pscustomobject]@{ Name = [string]$c.Name; Version = [version]$c.Version; Arch = [string]$c.Arch }
+            } catch { $info = $null }
+        }
+        if (-not $info) { continue }
+        $parsed += [pscustomobject]@{
+            Name    = $info.Name
+            Version = $info.Version
+            Arch    = $info.Arch
+            Path    = $c.Path
+        }
+    }
+    $matched = @($parsed | Where-Object { $_.Arch -eq $want } | Sort-Object Version -Descending)
+    if ($matched.Count -gt 0) { return $matched[0] }
+    $any = @($parsed | Sort-Object Version -Descending)
+    if ($any.Count -gt 0) { return $any[0] }
+    return $null
+}
+
+function Test-UpdateDockWingetBinary {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$WingetPath)
+    if (-not (Test-Path -LiteralPath $WingetPath -ErrorAction SilentlyContinue)) { return $false }
+    try {
+        $run = Invoke-UpdateDockProcess -FilePath $WingetPath -ArgumentList @('--version') -TimeoutSec 20
+        if ($run.TimedOut) { return $false }
+        if ($run.ExitCode -ne 0 -and -not $run.Output) { return $false }
+        return [bool]($run.Output -match 'v?\d+\.\d+')
+    } catch {
+        return $false
+    }
+}
+
 function Find-UpdateDockWinget {
     <#
     .SYNOPSIS
         Locate winget.exe in SYSTEM context via DesktopAppInstaller package path.
         SYSTEM cannot rely on the user WindowsApps execution alias.
+        Picks the newest semantic version for the current architecture (x64/arm64)
+        and verifies the binary with --version.
     #>
     [CmdletBinding()]
     param()
@@ -87,18 +166,29 @@ function Find-UpdateDockWinget {
     if ($windowsApps -and (Test-Path -LiteralPath $windowsApps -ErrorAction SilentlyContinue)) {
         $pattern = Join-Path $windowsApps 'Microsoft.DesktopAppInstaller_*_*__8wekyb3d8bbwe'
         $packages = @(Get-Item -Path $pattern -ErrorAction SilentlyContinue)
-        $packages = $packages | Sort-Object {
-            if ($_.Name -match 'Microsoft\.DesktopAppInstaller_([0-9.]+)_') {
-                try { [version]$Matches[1] } catch { [version]'0.0' }
-            } else {
-                [version]'0.0'
-            }
-        } -Descending
-
+        $candidates = @()
         foreach ($pkg in $packages) {
             $exe = Join-Path $pkg.FullName 'winget.exe'
-            if (Test-Path -LiteralPath $exe) {
-                return $exe
+            $candidates += [pscustomobject]@{ Name = $pkg.Name; Path = $exe }
+        }
+        $ordered = @()
+        $preferred = Select-UpdateDockWingetCandidate -Candidates $candidates
+        if ($preferred) { $ordered += $preferred }
+        foreach ($c in $candidates) {
+            if ($preferred -and $c.Path -eq $preferred.Path) { continue }
+            $info = Get-UpdateDockDesktopAppInstallerInfo -FolderName $c.Name
+            if ($info) {
+                $ordered += [pscustomobject]@{ Name = $c.Name; Path = $c.Path; Version = $info.Version; Arch = $info.Arch }
+            }
+        }
+        $ordered = @($ordered | Sort-Object { if ($_.Version) { $_.Version } else { [version]'0.0' } } -Descending)
+        if ($preferred) {
+            $rest = @($ordered | Where-Object { $_.Path -ne $preferred.Path })
+            $ordered = @($preferred) + $rest
+        }
+        foreach ($item in $ordered) {
+            if ($item.Path -and (Test-UpdateDockWingetBinary -WingetPath $item.Path)) {
+                return $item.Path
             }
         }
     }
@@ -110,14 +200,14 @@ function Find-UpdateDockWinget {
             Select-Object -First 1
         if ($appx -and $appx.InstallLocation) {
             $exe = Join-Path $appx.InstallLocation 'winget.exe'
-            if (Test-Path -LiteralPath $exe) { return $exe }
+            if (Test-UpdateDockWingetBinary -WingetPath $exe) { return $exe }
         }
     } catch {
         # SYSTEM may lack Appx cmdlets in constrained sessions; path scan above is primary.
     }
 
     $cmd = Get-Command 'winget.exe' -ErrorAction SilentlyContinue
-    if ($cmd -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source)) {
+    if ($cmd -and $cmd.Source -and (Test-UpdateDockWingetBinary -WingetPath $cmd.Source)) {
         return $cmd.Source
     }
 
@@ -150,17 +240,33 @@ function Write-UpdateDockAtomicJson {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
     $json = $Object | ConvertTo-Json -Depth 12
-    $tmp = "$Path.$PID.tmp"
+    $tmp = "$Path.$PID.$([guid]::NewGuid().ToString('n')).tmp"
     $utf8 = New-Object System.Text.UTF8Encoding $false
     [System.IO.File]::WriteAllText($tmp, $json, $utf8)
-    if (Test-Path -LiteralPath $Path) {
-        $bak = "$Path.bak"
-        [System.IO.File]::Replace($tmp, $Path, $bak, $true)
-        if (Test-Path -LiteralPath $bak) {
-            Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue
+    $attempt = 0
+    $wrote = $false
+    while (-not $wrote -and $attempt -lt 6) {
+        $attempt++
+        try {
+            if (Test-Path -LiteralPath $Path) {
+                $bak = "$Path.$PID.bak"
+                [System.IO.File]::Replace($tmp, $Path, $bak, $true)
+                if (Test-Path -LiteralPath $bak) {
+                    Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue
+                }
+            } else {
+                Move-Item -LiteralPath $tmp -Destination $Path -Force
+            }
+            $wrote = $true
+        } catch {
+            Start-Sleep -Milliseconds (40 * $attempt)
         }
-    } else {
-        Move-Item -LiteralPath $tmp -Destination $Path -Force
+    }
+    if (-not $wrote) {
+        throw "Could not write $Path"
+    }
+    if (Test-Path -LiteralPath $tmp) {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -184,6 +290,7 @@ function Get-UpdateDockDefaultConfig {
         policy = [pscustomobject]@{
             mode = 'blocklist'; allowlist = @(); blocklist = @('Microsoft.WindowsStore')
             autoUpdate = $true; deferralMinutes = 60; maxDeferralCount = 3; hiddenDeferral = $true; killRunningApps = $false
+            installTimeoutMinutes = 15; batterySkipBelow = 20; circuitBreakerFailures = 3; circuitBreakerHours = 24
         }
         ui = [pscustomobject]@{ language = 'en'; theme = 'system' }
         settings = [pscustomobject]@{
@@ -210,6 +317,25 @@ function Get-UpdateDockConfig {
         $hiddenProp = $cfg.policy.PSObject.Properties['hiddenDeferral']
         if (-not $hiddenProp -or $null -eq $hiddenProp.Value) {
             $cfg.policy | Add-Member -NotePropertyName hiddenDeferral -NotePropertyValue $true -Force
+        }
+        $policyDefaults = @{
+            installTimeoutMinutes  = 15
+            batterySkipBelow       = 20
+            circuitBreakerFailures = 3
+            circuitBreakerHours    = 24
+        }
+        foreach ($key in $policyDefaults.Keys) {
+            $prop = $cfg.policy.PSObject.Properties[$key]
+            if (-not $prop -or $null -eq $prop.Value) {
+                $cfg.policy | Add-Member -NotePropertyName $key -NotePropertyValue $policyDefaults[$key] -Force
+            }
+        }
+        $cfg.policy.allowlist = @(Protect-UpdateDockPolicyList -List $cfg.policy.allowlist)
+        $cfg.policy.blocklist = @(Protect-UpdateDockPolicyList -List $cfg.policy.blocklist)
+    }
+    if ($cfg.PSObject.Properties['centralConfigUrl'] -and $cfg.centralConfigUrl) {
+        if (-not (Test-UpdateDockHttpsUrl -Url ([string]$cfg.centralConfigUrl))) {
+            $cfg | Add-Member -NotePropertyName centralConfigUrl -NotePropertyValue $null -Force
         }
     }
     if (-not $cfg.settings) {
@@ -244,13 +370,14 @@ function Test-UpdateDockPackageAllowed {
         [Parameter(Mandatory)]$Policy
     )
     $id = $PackageId.Trim()
+    if (-not (Test-UpdateDockPackageId -PackageId $id)) { return $false }
     $mode = [string]$Policy.mode
     if ($mode -eq 'allowlist') {
-        $list = @($Policy.allowlist)
+        $list = @(Protect-UpdateDockPolicyList -List $Policy.allowlist)
         $hits = @($list | Where-Object { $_ -and ($id -eq $_ -or $id -like $_) })
         return $hits.Count -gt 0
     }
-    $block = @($Policy.blocklist)
+    $block = @(Protect-UpdateDockPolicyList -List $Policy.blocklist)
     foreach ($b in $block) {
         if (-not $b) { continue }
         if ($id -eq $b -or $id -like $b) { return $false }
@@ -391,75 +518,23 @@ function Write-UpdateDockLog {
         [Parameter(Mandatory)][string]$PackageId,
         [Parameter(Mandatory)][string]$Content
     )
-    $safe = ($PackageId -replace '[^A-Za-z0-9._-]', '_')
+    $safe = Get-UpdateDockSafeFileToken -Value $PackageId
     $path = Join-Path $LogsDir "$safe.log"
+    if (-not (Test-UpdateDockPathInside -Parent $LogsDir -Child $path)) {
+        $safe = 'package'
+        $path = Join-Path $LogsDir "$safe.log"
+    }
     $utf8 = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllText($path, $Content, $utf8)
+    $text = [string]$Content
+    $maxBytes = 1048576
+    if ($text.Length -gt $maxBytes) {
+        $text = $text.Substring($text.Length - $maxBytes)
+    }
+    [System.IO.File]::WriteAllText($path, $text, $utf8)
     return "$safe.log"
 }
 
-function ConvertFrom-UpdateDockWingetTable {
-    <#
-    .SYNOPSIS
-        Parse `winget upgrade` tabular output into objects.
-    #>
-    [CmdletBinding()]
-    param([string]$Text)
-    $results = @()
-    if ([string]::IsNullOrWhiteSpace($Text)) { return $results }
-    $lines = $Text -split "`r?`n"
-    $headerIdx = -1
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($lines[$i] -match '^\s*Name\s+Id\s+Version\s+Available') {
-            $headerIdx = $i
-            break
-        }
-        # Localized headers still contain Id / Version tokens in many locales; fall back to dash separator.
-        if ($lines[$i] -match '-{5,}' -and $i -gt 0) {
-            $headerIdx = $i - 1
-            break
-        }
-    }
-    if ($headerIdx -lt 0) { return $results }
-    $header = $lines[$headerIdx]
-    $idStart = $header.IndexOf('Id')
-    $verStart = $header.IndexOf('Version')
-    $availStart = $header.IndexOf('Available')
-    $srcStart = $header.IndexOf('Source')
-    if ($idStart -lt 0 -or $verStart -lt 0 -or $availStart -lt 0) { return $results }
-
-    for ($i = $headerIdx + 2; $i -lt $lines.Count; $i++) {
-        $line = $lines[$i]
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        if ($line -match 'upgrades? available' -or $line -match 'oppgraderinger') { continue }
-        if ($line.Length -lt $availStart) { continue }
-        $name = $line.Substring(0, [Math]::Min($idStart, $line.Length)).Trim()
-        $id = ''
-        $ver = ''
-        $avail = ''
-        if ($line.Length -gt $idStart) {
-            $idLen = [Math]::Max(0, [Math]::Min($verStart, $line.Length) - $idStart)
-            $id = $line.Substring($idStart, $idLen).Trim()
-        }
-        if ($line.Length -gt $verStart) {
-            $verLen = [Math]::Max(0, [Math]::Min($availStart, $line.Length) - $verStart)
-            $ver = $line.Substring($verStart, $verLen).Trim()
-        }
-        if ($line.Length -gt $availStart) {
-            $end = if ($srcStart -gt $availStart -and $line.Length -gt $srcStart) { $srcStart } else { $line.Length }
-            $avail = $line.Substring($availStart, [Math]::Max(0, $end - $availStart)).Trim()
-        }
-        if ($id -and $avail) {
-            $results += [pscustomobject]@{
-                Name             = $name
-                Id               = $id
-                Version          = $ver
-                AvailableVersion = $avail
-            }
-        }
-    }
-    return $results
-}
+# Parser, discovery, and upgrade helpers are defined in UpdateDock.Hardening.ps1.
 
 function Get-UpdateDockSettingFlag {
     [CmdletBinding()]
@@ -605,72 +680,7 @@ function Test-UpdateDockLenovoUpdateModule {
     }
 }
 
-function Get-UpdateDockAvailableUpgrades {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$WingetPath,
-        [string]$Source
-    )
-    $jsonArgs = @('upgrade', '--output', 'json', '--accept-source-agreements', '--disable-interactivity')
-    if ($Source) { $jsonArgs += @('--source', $Source) }
-    $jsonOut = & $WingetPath @jsonArgs 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0 -and $jsonOut -match '^\s*[\{\[]') {
-        try {
-            $parsed = $jsonOut | ConvertFrom-Json
-            $items = @()
-            $source = $parsed
-            if ($parsed.PSObject.Properties.Name -contains 'Sources') { $source = $parsed }
-            # winget JSON shapes vary; collect objects that look like packages
-            $candidates = @()
-            if ($parsed -is [System.Array]) { $candidates = $parsed }
-            elseif ($parsed.Packages) { $candidates = @($parsed.Packages) }
-            elseif ($parsed.Upgrades) { $candidates = @($parsed.Upgrades) }
-            foreach ($c in $candidates) {
-                $id = $c.PackageIdentifier; if (-not $id) { $id = $c.Id }
-                $name = $c.PackageName; if (-not $name) { $name = $c.Name }
-                $ver = $c.InstalledVersion; if (-not $ver) { $ver = $c.Version }
-                $avail = $c.AvailableVersion; if (-not $avail) { $avail = $c.Available }
-                if ($id -and $avail) {
-                    $items += [pscustomobject]@{
-                        Name = $name; Id = $id; Version = $ver; AvailableVersion = $avail
-                    }
-                }
-            }
-            if ($items.Count -gt 0) { return $items }
-        } catch {
-            # fall through to table parse
-        }
-    }
-
-    $tableArgs = @('upgrade', '--accept-source-agreements', '--disable-interactivity')
-    if ($Source) { $tableArgs += @('--source', $Source) }
-    $tableOut = & $WingetPath @tableArgs 2>&1 | Out-String
-    return @(ConvertFrom-UpdateDockWingetTable -Text $tableOut)
-}
-
-function Invoke-UpdateDockWingetUpgrade {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$WingetPath,
-        [Parameter(Mandatory)][string]$PackageId,
-        [string]$Source
-    )
-    $args = @(
-        'upgrade',
-        '--id', $PackageId,
-        '--exact',
-        '--silent',
-        '--disable-interactivity',
-        '--accept-package-agreements',
-        '--accept-source-agreements'
-    )
-    if ($Source) { $args += @('--source', $Source) }
-    $output = & $WingetPath @args 2>&1 | Out-String
-    [pscustomobject]@{
-        ExitCode = $LASTEXITCODE
-        Output   = $output
-    }
-}
+# Discovery and upgrade entry points are defined in UpdateDock.Hardening.ps1.
 
 function Read-UpdateDockSignals {
     [CmdletBinding()]
@@ -719,10 +729,17 @@ function Merge-UpdateDockWaitingDeferrals {
     return $out
 }
 
+$hardeningPath = Join-Path $PSScriptRoot 'UpdateDock.Hardening.ps1'
+. $hardeningPath
+
 Export-ModuleMember -Function @(
     'Get-UpdateDockPaths',
     'Initialize-UpdateDockDirectories',
     'Find-UpdateDockWinget',
+    'Get-UpdateDockDesktopAppInstallerInfo',
+    'Get-UpdateDockPreferredArchitecture',
+    'Select-UpdateDockWingetCandidate',
+    'Test-UpdateDockWingetBinary',
     'Read-UpdateDockJson',
     'Write-UpdateDockAtomicJson',
     'Get-UpdateDockDefaultConfig',
@@ -739,6 +756,7 @@ Export-ModuleMember -Function @(
     'ConvertFrom-UpdateDockWingetTable',
     'Get-UpdateDockAvailableUpgrades',
     'Invoke-UpdateDockWingetUpgrade',
+    'Invoke-UpdateDockRetryableAction',
     'Get-UpdateDockSettingFlag',
     'Get-UpdateDockDeviceVendor',
     'ConvertTo-UpdateDockDeviceName',
@@ -750,5 +768,37 @@ Export-ModuleMember -Function @(
     'Test-UpdateDockLenovoUpdateModule',
     'Read-UpdateDockSignals',
     'Clear-UpdateDockSignals',
-    'Merge-UpdateDockWaitingDeferrals'
+    'Merge-UpdateDockWaitingDeferrals',
+    'Test-UpdateDockPackageId',
+    'Test-UpdateDockPolicyToken',
+    'Protect-UpdateDockPolicyList',
+    'Test-UpdateDockHttpsUrl',
+    'Get-UpdateDockSafeFileToken',
+    'Test-UpdateDockPathInside',
+    'ConvertTo-UpdateDockSignedExitCode',
+    'Get-UpdateDockExitClass',
+    'Test-UpdateDockWingetSourceError',
+    'Update-UpdateDockWingetSources',
+    'Set-UpdateDockUtf8Encoding',
+    'Get-UpdateDockWinGetClientUpgrades',
+    'ConvertFrom-UpdateDockWingetJson',
+    'Invoke-UpdateDockProcess',
+    'Stop-UpdateDockProcessTree',
+    'Enter-UpdateDockWorkerMutex',
+    'Exit-UpdateDockWorkerMutex',
+    'Get-UpdateDockPreflight',
+    'Test-UpdateDockMeteredNetwork',
+    'Get-UpdateDockBatteryStatus',
+    'Invoke-UpdateDockLogHygiene',
+    'Get-UpdateDockCircuitPath',
+    'Test-UpdateDockCircuitOpen',
+    'Register-UpdateDockPackageResult',
+    'Invoke-UpdateDockModHook',
+    'Get-UpdateDockPackageScope',
+    'Set-UpdateDockRestartTonight',
+    'Get-UpdateDockRemoteListIds',
+    'Sync-UpdateDockListPath',
+    'Get-UpdateDockCentralConfig',
+    'Start-UpdateDockUserWorker',
+    'Merge-UpdateDockUserScopeState'
 )

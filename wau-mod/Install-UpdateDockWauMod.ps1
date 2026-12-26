@@ -54,7 +54,10 @@ function Get-WauRegistryValue {
 $wauRoot = Get-WauInstallRoot -Override $WauRoot
 $listPath = Get-WauRegistryValue -Name 'WAU_ListPath'
 $listRoot = $wauRoot
-if ($listPath -and $listPath -notmatch '^https?://' -and (Test-Path -LiteralPath $listPath)) {
+if ($listPath -and $listPath -match '^https://') {
+    $cacheRoot = Join-Path $DataRoot 'list-cache'
+    if (Test-Path -LiteralPath $cacheRoot) { $listRoot = $cacheRoot }
+} elseif ($listPath -and $listPath -notmatch '^https?://' -and (Test-Path -LiteralPath $listPath)) {
     $listRoot = if (Test-Path -LiteralPath $listPath -PathType Container) { $listPath } else { Split-Path $listPath -Parent }
 }
 
@@ -79,13 +82,33 @@ if (-not (Test-Path -LiteralPath $configDest)) {
     $configSrc = Join-Path $SourceRoot 'config.json'
     $config = Get-Content -LiteralPath $configSrc -Raw | ConvertFrom-Json
     if ($config.centralConfigUrl) {
+        $centralUrl = [string]$config.centralConfigUrl
+        $cachePath = Join-Path $DataRoot 'central-config-cache.json'
+        $remote = $null
+        $httpsOk = $false
         try {
-            $remote = Invoke-RestMethod -Uri $config.centralConfigUrl -TimeoutSec 15
+            $uri = [uri]$centralUrl
+            $httpsOk = ($uri.IsAbsoluteUri -and $uri.Scheme -eq 'https')
+        } catch { $httpsOk = $false }
+        if ($httpsOk) {
+            try {
+                $remote = Invoke-RestMethod -Uri $centralUrl -TimeoutSec 15
+                if ($remote) {
+                    ($remote | ConvertTo-Json -Depth 8) | Set-Content -LiteralPath $cachePath -Encoding UTF8
+                }
+            } catch {
+                Write-Warning "Central config URL unavailable: $($_.Exception.Message)"
+            }
+        } else {
+            Write-Warning 'Central config URL must use HTTPS.'
+        }
+        if (-not $remote -and (Test-Path -LiteralPath $cachePath)) {
+            try { $remote = Get-Content -LiteralPath $cachePath -Raw | ConvertFrom-Json } catch { $remote = $null }
+        }
+        if ($remote) {
             foreach ($prop in $remote.PSObject.Properties) {
                 $config | Add-Member -NotePropertyName $prop.Name -NotePropertyValue $prop.Value -Force
             }
-        } catch {
-            Write-Warning "Central config URL unavailable: $($_.Exception.Message)"
         }
     }
     $config | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $configDest -Encoding UTF8

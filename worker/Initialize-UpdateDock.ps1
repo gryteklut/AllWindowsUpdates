@@ -39,6 +39,7 @@ Import-Module $modulePath -Force
 
 $taskName = 'UpdateDock-Worker'
 $uiTask = 'UpdateDock-Tray'
+$userTask = 'UpdateDock-UserWorker'
 
 function Set-UpdateDockAcl {
     param(
@@ -69,7 +70,7 @@ function Set-UpdateDockAcl {
 }
 
 if ($Uninstall) {
-    foreach ($name in @($taskName, $uiTask)) {
+    foreach ($name in @($taskName, $uiTask, $userTask)) {
         try {
             Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
         } catch {}
@@ -141,6 +142,19 @@ if (-not $SkipTask) {
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $taskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($startup, $repeat) -Principal $principal -Settings $taskSettings -Force | Out-Null
+
+    $userWorker = Join-Path $InstallRoot 'worker\UpdateDock.UserWorker.ps1'
+    if (-not (Test-Path -LiteralPath $userWorker)) {
+        $userWorker = Join-Path $PSScriptRoot 'UpdateDock.UserWorker.ps1'
+    }
+    if (Test-Path -LiteralPath $userWorker) {
+        $userArg = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$userWorker`""
+        $userAction = New-ScheduledTaskAction -Execute $pwsh -Argument $userArg
+        $userTrigger = New-ScheduledTaskTrigger -AtLogOn
+        $userPrincipal = New-ScheduledTaskPrincipal -GroupId 'Users' -RunLevel Limited
+        $userSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+        Register-ScheduledTask -TaskName $userTask -Action $userAction -Trigger $userTrigger -Principal $userPrincipal -Settings $userSettings -Force | Out-Null
+    }
 
     if ($AutoStart -eq '1') {
         $desktopExe = Join-Path $InstallRoot 'UpdateDock.exe'

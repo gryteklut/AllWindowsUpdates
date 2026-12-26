@@ -76,6 +76,14 @@ try {
         exit 0
     }
 
+    $batterySkip = 20
+    if ($config.policy -and $null -ne $config.policy.batterySkipBelow) { $batterySkip = [int]$config.policy.batterySkipBelow }
+    $preflight = Get-UpdateDockPreflight -BatterySkipBelow $batterySkip
+    if ($Install -and -not $preflight.AllowHeavy) {
+        Write-DeviceLog "Skipping driver and firmware installs ($($preflight.Reason))."
+        $Install = $false
+    }
+
     $vendor = Get-UpdateDockDeviceVendor -Manufacturer $Manufacturer
     Write-DeviceLog "Vendor=$vendor"
     if ($vendor -eq 'none') {
@@ -92,7 +100,8 @@ try {
             exit 0
         }
         $report = Join-Path $paths.Logs 'dell-scan.xml'
-        $scan = & $cli /scan "-report=$report" 2>&1 | Out-String
+        $scanRun = Invoke-UpdateDockProcess -FilePath $cli -ArgumentList @('/scan', "-report=$report") -TimeoutSec 300
+        $scan = [string]$scanRun.Output
         Write-DeviceLog $scan
         if (Test-Path -LiteralPath $report) {
             try {
@@ -142,7 +151,8 @@ try {
         if (-not (Test-Path -LiteralPath $reportDir)) {
             New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
         }
-        $scan = & $hpia /Operation:Analyze /Category:All /Selection:All /Action:List /Silent "/ReportFolder:$reportDir" 2>&1 | Out-String
+        $scanRun = Invoke-UpdateDockProcess -FilePath $hpia -ArgumentList @('/Operation:Analyze', '/Category:All', '/Selection:All', '/Action:List', '/Silent', "/ReportFolder:$reportDir") -TimeoutSec 300
+        $scan = [string]$scanRun.Output
         Write-DeviceLog $scan
         $reports = @(Get-ChildItem -LiteralPath $reportDir -Filter '*.xml' -ErrorAction SilentlyContinue)
         foreach ($file in $reports) {
@@ -192,11 +202,14 @@ try {
 
     $ok = $true
     try {
+        $timeoutMin = 15
+        if ($config.policy -and $config.policy.installTimeoutMinutes) { $timeoutMin = [int]$config.policy.installTimeoutMinutes }
+        $timeoutSec = [Math]::Max(60, $timeoutMin * 60)
         if ($vendor -eq 'dell') {
             $cli = Find-UpdateDockDellCommandUpdate
-            $apply = & $cli /applyUpdates -silent -reboot=disable 2>&1 | Out-String
-            Write-DeviceLog $apply
-            if ($LASTEXITCODE -ne 0) { $ok = $false }
+            $applyRun = Invoke-UpdateDockProcess -FilePath $cli -ArgumentList @('/applyUpdates', '-silent', '-reboot=disable') -TimeoutSec $timeoutSec
+            Write-DeviceLog $applyRun.Output
+            if ($applyRun.TimedOut -or ($applyRun.ExitCode -ne 0 -and (Get-UpdateDockExitClass -ExitCode $applyRun.ExitCode) -ne 'reboot')) { $ok = $false }
         } elseif ($vendor -eq 'lenovo') {
             Import-Module LSUClient -ErrorAction Stop
             $found = @(Get-LSUpdate -ErrorAction Stop)
@@ -205,9 +218,10 @@ try {
             }
         } elseif ($vendor -eq 'hp') {
             $hpia = Find-UpdateDockHpImageAssistant
-            $apply = & $hpia /Operation:Analyze /Category:All /Selection:All /Action:Install /Silent /noninteractive 2>&1 | Out-String
-            Write-DeviceLog $apply
-            if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { $ok = $false }
+            $applyRun = Invoke-UpdateDockProcess -FilePath $hpia -ArgumentList @('/Operation:Analyze', '/Category:All', '/Selection:All', '/Action:Install', '/Silent', '/noninteractive') -TimeoutSec $timeoutSec
+            Write-DeviceLog $applyRun.Output
+            $hpClass = Get-UpdateDockExitClass -ExitCode $applyRun.ExitCode
+            if ($applyRun.TimedOut -or ($hpClass -notin @('success', 'reboot'))) { $ok = $false }
         }
     } catch {
         $ok = $false
