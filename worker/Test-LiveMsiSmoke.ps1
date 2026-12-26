@@ -231,9 +231,9 @@ try {
     $workerOut = Join-Path $LogDir 'worker-live.log'
     $workerErr = Join-Path $LogDir 'worker-live.err.log'
     $pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $workerProc = Start-Process -FilePath $pwsh -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $worker
-    ) -PassThru -NoNewWindow -RedirectStandardOutput $workerOut -RedirectStandardError $workerErr
+    # Start-Process does not quote array arguments, so "C:\Program Files\..." would be split at the space.
+    $workerArgs = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $worker
+    $workerProc = Start-Process -FilePath $pwsh -ArgumentList $workerArgs -PassThru -NoNewWindow -RedirectStandardOutput $workerOut -RedirectStandardError $workerErr
     $finished = $workerProc.WaitForExit(50 * 60 * 1000)
     if (-not $finished) {
         try { Stop-Process -Id $workerProc.Id -Force -ErrorAction SilentlyContinue } catch {}
