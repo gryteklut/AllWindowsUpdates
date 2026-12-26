@@ -52,7 +52,7 @@
              so they run from INSTALLDIR with a relative script path after InstallFiles. -->
         <CustomAction Id="WriteInstallProps"
                       Directory="System64Folder"
-                      ExeCommand="WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command &quot;$o=[ordered]@{AppEngine='[APPENGINE]';CheckFrequency='[CHECKFREQUENCY]';QuietHours='[QUIETHOURS]';RestartMode='[RESTARTMODE]';AutoStart='[AUTOSTART]';UpdateStore='[UPDATESTORE]';UpdateOffice='[UPDATEOFFICE]';UpdateDrivers='[UPDATEDRIVERS]'}; ($o | ConvertTo-Json -Compress) | Set-Content -LiteralPath (Join-Path $env:SystemRoot 'Temp\UpdateDock-install.json') -Encoding UTF8&quot;"
+                      ExeCommand="WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command &quot;$o=@{AppEngine='[APPENGINE]';CheckFrequency='[CHECKFREQUENCY]';QuietHours='[QUIETHOURS]';RestartMode='[RESTARTMODE]';AutoStart='[AUTOSTART]';UpdateStore='[UPDATESTORE]';UpdateOffice='[UPDATEOFFICE]';UpdateDrivers='[UPDATEDRIVERS]'}; ($o | ConvertTo-Json -Compress) | Set-Content -LiteralPath (Join-Path $env:SystemRoot 'Temp\UpdateDock-install.json') -Encoding UTF8&quot;"
                       Execute="immediate"
                       Impersonate="no"
                       Return="check" />
