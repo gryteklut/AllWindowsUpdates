@@ -60,16 +60,21 @@ Describe 'Initialize-UpdateDock' {
 }
 
 Describe 'Windows Update helpers' {
-    It 'writes a quiet state file when the agent is unavailable' {
+    It 'writes a quiet state file when the agent is unavailable or a live scan finds work' {
         $data = Join-Path $script:TempRoot 'wu'
         & (Join-Path $script:WorkerRoot 'WindowsUpdate.ps1') -Root $data
         $statePath = Join-Path $data 'windows-state.json'
         Test-Path $statePath | Should -BeTrue
         $state = Get-Content $statePath -Raw | ConvertFrom-Json
-        $state.status | Should -Be 'up_to_date'
+        $allowed = @('up_to_date', 'updating', 'restart_tonight', 'deferred')
+        $allowed | Should -Contain $state.status
+        if ($env:OS -ne 'Windows_NT') {
+            $state.status | Should -Be 'up_to_date'
+        }
         $log = Join-Path $data 'logs\windows-update.log'
         if ($state.failed) {
             Test-Path $log | Should -BeTrue
+            $state.status | Should -Be 'up_to_date'
         }
     }
 }

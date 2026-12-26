@@ -176,7 +176,7 @@ Invoke-Pester -Path worker/tests
 Invoke-Pester -Path wau-mod/tests
 ```
 
-Windows CI: `.github/workflows/windows-ci.yml` on `windows-latest` runs schema + WiX validation, `npm test`, `npm run build`, `cargo check`, `cargo test`, Pester, the MSI bundle, and `worker/Test-LiveMsiSmoke.ps1` (silent install, artifact/ACL/task checks, live worker, upgrade-safe config, uninstall).
+Windows CI: `.github/workflows/windows-ci.yml` on `windows-latest` runs schema + WiX validation, `npm test`, `npm run build`, `cargo check`, `cargo test`, Pester, the MSI bundle, and `worker/Test-LiveMsiSmoke.ps1` (silent install, artifact/ACL/task checks, live worker, upgrade-safe config, uninstall). The Windows Update Pester check accepts a live scan status (`updating`, `restart_tonight`, `deferred`) on `windows-latest`, because the runner can have pending updates; Linux still expects the quiet `up_to_date` fallback when the agent is unavailable.
 
 Browser preview:
 
