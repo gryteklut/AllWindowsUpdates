@@ -49,7 +49,7 @@
 
         <CustomAction Id="SetInitializeUpdateDock"
                       Property="InitializeUpdateDock"
-                      Value="&quot;[INSTALLDIR]worker\Initialize-UpdateDock.ps1&quot; -InstallRoot &quot;[INSTALLDIR].&quot; -DataRoot &quot;C:\ProgramData\UpdateDock&quot; -AppEngine [APPENGINE] -CheckFrequency [CHECKFREQUENCY] -QuietHours [QUIETHOURS] -RestartMode [RESTARTMODE] -AutoStart [AUTOSTART] -UpdateStore [UPDATESTORE] -UpdateOffice [UPDATEOFFICE] -UpdateDrivers [UPDATEDRIVERS]" />
+                      Value="&quot;[INSTALLDIR]\worker\Initialize-UpdateDock.ps1&quot; -InstallRoot &quot;[INSTALLDIR]&quot; -DataRoot &quot;C:\ProgramData\UpdateDock&quot; -AppEngine [APPENGINE] -CheckFrequency [CHECKFREQUENCY] -QuietHours [QUIETHOURS] -RestartMode [RESTARTMODE] -AutoStart [AUTOSTART] -UpdateStore [UPDATESTORE] -UpdateOffice [UPDATEOFFICE] -UpdateDrivers [UPDATEDRIVERS]" />
         <CustomAction Id="InitializeUpdateDock"
                       Directory="System64Folder"
                       ExeCommand="WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File [CustomActionData]"
@@ -58,7 +58,7 @@
                       Return="check" />
         <CustomAction Id="SetCleanupUpdateDock"
                       Property="CleanupUpdateDock"
-                      Value="&quot;[INSTALLDIR]worker\Initialize-UpdateDock.ps1&quot; -Uninstall -DataRoot &quot;C:\ProgramData\UpdateDock&quot;" />
+                      Value="&quot;[INSTALLDIR]\worker\Initialize-UpdateDock.ps1&quot; -Uninstall -DataRoot &quot;C:\ProgramData\UpdateDock&quot;" />
         <CustomAction Id="CleanupUpdateDock"
                       Directory="System64Folder"
                       ExeCommand="WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File [CustomActionData]"
@@ -156,6 +156,10 @@
         <Directory Id="TARGETDIR" Name="SourceDir">
             <Directory Id="DesktopFolder" Name="Desktop"/>
             <Directory Id="ProgramMenuFolder"/>
+            <Directory Id="WindowsFolder" Name="Windows">
+                <Directory Id="SystemFolder" Name="System" />
+                <Directory Id="System64Folder" Name="System64" />
+            </Directory>
             <!-- These two resolve to DesktopFolder and ProgramMenuFolder at install time through the
                  SetDirectory elements below. ICE38, ICE43 and ICE57 treat those standard folders as per-user
                  and reject per-machine key paths in them, although they are the common folders in this package. -->

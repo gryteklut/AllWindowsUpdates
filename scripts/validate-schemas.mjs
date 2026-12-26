@@ -72,6 +72,18 @@ function validate(schema, data, path = "$") {
 
 const configSchema = load("worker/config.schema.json");
 const stateSchema = load("worker/state.schema.json");
+const liveStatePath = process.argv[2];
+if (liveStatePath) {
+  try {
+    const live = JSON.parse(readFileSync(liveStatePath, "utf8"));
+    validate(stateSchema, live);
+    assert(true, `${liveStatePath} matches state.schema.json`);
+  } catch (err) {
+    assert(false, `${liveStatePath}: ${err.message}`);
+  }
+  if (process.exitCode) process.exit(process.exitCode);
+  process.exit(0);
+}
 const config = load("worker/config.json");
 const sample = load("worker/sample-state.json");
 const wauModConfig = load("wau-mod/config.json");

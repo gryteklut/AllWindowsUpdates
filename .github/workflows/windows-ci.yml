@@ -8,6 +8,7 @@ on:
 jobs:
   validate:
     runs-on: windows-latest
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
@@ -93,3 +94,29 @@ jobs:
         with:
           name: updatedock-msi
           path: app/src-tauri/target/release/bundle/msi/*.msi
+
+      - name: Live MSI and worker smoke test
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem -Path 'app/src-tauri/target/release/bundle/msi/*.msi' | Select-Object -First 1
+          if (-not $msi) { throw 'Built MSI was not found.' }
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+          if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw 'Live MSI smoke test must run as Administrator on windows-latest.'
+          }
+          & "$pwd/worker/Test-LiveMsiSmoke.ps1" -MsiPath $msi.FullName -LogDir $pwd
+
+      - name: Upload MSI smoke logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msi-smoke-logs
+          if-no-files-found: ignore
+          path: |
+            msi-install.log
+            msi-reinstall.log
+            msi-uninstall.log
+            worker-live.log
+            worker-live.err.log
+            programdata-logs/

@@ -69,12 +69,20 @@ function Set-UpdateDockAcl {
     }
 }
 
+$runKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+$runName = 'UpdateDock'
+
 if ($Uninstall) {
     foreach ($name in @($taskName, $uiTask, $userTask)) {
         try {
             Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
         } catch {}
     }
+    try {
+        if (Test-Path -LiteralPath $runKey) {
+            Remove-ItemProperty -LiteralPath $runKey -Name $runName -ErrorAction SilentlyContinue
+        }
+    } catch {}
     if (Test-Path -LiteralPath $DataRoot) {
         Remove-Item -LiteralPath $DataRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -138,7 +146,7 @@ if (-not $SkipTask) {
     $startup = New-ScheduledTaskTrigger -AtStartup
     $hours = 24
     if ($CheckFrequency -eq 'Weekly') { $hours = 168 }
-    $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).Date.AddMinutes(5) -RepetitionInterval (New-TimeSpan -Hours $hours) -RepetitionDuration ([TimeSpan]::MaxValue)
+    $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Hours $hours) -RepetitionDuration ([TimeSpan]::MaxValue)
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $taskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($startup, $repeat) -Principal $principal -Settings $taskSettings -Force | Out-Null
@@ -166,7 +174,19 @@ if (-not $SkipTask) {
             $uiTrigger = New-ScheduledTaskTrigger -AtLogOn
             $uiPrincipal = New-ScheduledTaskPrincipal -GroupId 'Users' -RunLevel Limited
             Register-ScheduledTask -TaskName $uiTask -Action $uiAction -Trigger $uiTrigger -Principal $uiPrincipal -Force | Out-Null
+            try {
+                if (-not (Test-Path -LiteralPath $runKey)) {
+                    New-Item -Path $runKey -Force | Out-Null
+                }
+                New-ItemProperty -LiteralPath $runKey -Name $runName -Value ('"' + $desktopExe + '"') -PropertyType String -Force | Out-Null
+            } catch {}
         }
+    } else {
+        try {
+            if (Test-Path -LiteralPath $runKey) {
+                Remove-ItemProperty -LiteralPath $runKey -Name $runName -ErrorAction SilentlyContinue
+            }
+        } catch {}
     }
 }
 

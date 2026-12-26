@@ -13,7 +13,7 @@ One Windows 11 tray flyout covers **Apps**, **Windows**, and **Device**.
 | Apps engine | `worker/` + `wau-mod/` | Prefer Winget-AutoUpdate when present (`updates.log`, Policies/local registry, `WAU_ListPath`). Leave `excluded_apps.txt` untouched. Silence native WAU toasts. Otherwise run the standalone Winget `SYSTEM` worker plus the unprivileged user-scope worker. Store apps use `winget upgrade --source msstore`, with a silent Store scan fallback. Microsoft 365 uses `OfficeC2RClient.exe /update user displaylevel=false forceappshutdown=false` and never closes Office. |
 | Windows engine | `worker/WindowsUpdate.ps1` | Windows Update Agent COM, `RebootRequired` / `RebootPending`, `PauseUpdatesExpiryTime` (+24h for Defer 1 day), Active Hours. |
 | Device engine | `worker/DeviceUpdate.ps1` | Detect `Win32_ComputerSystem.Manufacturer`. Dell → `dcu-cli.exe`. Lenovo → `LSUClient`. HP → `HPImageAssistant.exe`. Other vendors and VMs no-op. The Device section stays hidden unless a driver or firmware update is actively running. |
-| Setup | `worker/Initialize-UpdateDock.ps1` | MSI deferred `SYSTEM` action. Creates `C:\ProgramData\UpdateDock` with ACLs, writes upgrade-safe `config.json`, registers the unified `SYSTEM` task and the limited `UpdateDock-UserWorker` logon task, and cleans up on uninstall. |
+| Setup | `worker/Initialize-UpdateDock.ps1` | MSI deferred `SYSTEM` action. Creates `C:\ProgramData\UpdateDock` with ACLs, writes upgrade-safe `config.json`, registers the unified `SYSTEM` task and the limited `UpdateDock-UserWorker` logon task, writes the `HKLM\...\Run` autostart entry when AutoStart is on, and cleans up on uninstall. |
 | Installer | `app/src-tauri/wix/main.wxs` | WiX fragment used by Tauri (`bundle.windows.wix.template`). |
 
 Runtime files: `C:\ProgramData\UpdateDock\state.json`, `windows-state.json`, `store-office-state.json`, `device-state.json`, `user-scope-state.json`, `user-scope-request.json`, `circuit-breaker.json`, `config.json`, `logs\`, `signals\`, `mods\`, `list-cache\`.
@@ -147,8 +147,9 @@ Public properties (Secure):
 
 Deferred custom actions, `Impersonate="no"`:
 
-- Install/upgrade: `InitializeUpdateDock` runs `worker\Initialize-UpdateDock.ps1` with the public properties.
+- Install/upgrade: `InitializeUpdateDock` runs `worker\Initialize-UpdateDock.ps1` with the public properties. Custom actions use `Directory="System64Folder"`, which must be declared under `WindowsFolder`.
 - Uninstall: `CleanupUpdateDock` when `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`.
+- Bundle worker scripts with `"../../worker/": "worker/"` so they install to `Program Files\UpdateDock\worker`. A list entry of `../../worker` is rewritten by Tauri to `_up_/_up_/worker`.
 
 Validate with `node scripts/validate-wix.mjs`. Bundle with `npm run tauri build -- --bundles msi` from `app/` on Windows.
 
@@ -174,7 +175,7 @@ Invoke-Pester -Path worker/tests
 Invoke-Pester -Path wau-mod/tests
 ```
 
-Windows CI: `.github/workflows/windows-ci.yml` on `windows-latest` runs schema + WiX validation, `npm test`, `npm run build`, `cargo check`, `cargo test`, Pester, and the MSI bundle.
+Windows CI: `.github/workflows/windows-ci.yml` on `windows-latest` runs schema + WiX validation, `npm test`, `npm run build`, `cargo check`, `cargo test`, Pester, the MSI bundle, and `worker/Test-LiveMsiSmoke.ps1` (silent install, artifact/ACL/task checks, live worker, upgrade-safe config, uninstall).
 
 Browser preview:
 
