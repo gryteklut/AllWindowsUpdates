@@ -50,12 +50,14 @@
         <!-- Immediate action expands MSI properties into a temp JSON file.
              Deferred actions cannot expand [CustomActionData] or [INSTALLDIR] in Type 34 ExeCommand,
              so they run from INSTALLDIR with a relative script path after InstallFiles. -->
-        <CustomAction Id="WriteInstallProps"
-                      Directory="System64Folder"
-                      ExeCommand="WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command &quot;$o=@{AppEngine='[APPENGINE]';CheckFrequency='[CHECKFREQUENCY]';QuietHours='[QUIETHOURS]';RestartMode='[RESTARTMODE]';AutoStart='[AUTOSTART]';UpdateStore='[UPDATESTORE]';UpdateOffice='[UPDATEOFFICE]';UpdateDrivers='[UPDATEDRIVERS]'}; ($o | ConvertTo-Json -Compress) | Set-Content -LiteralPath (Join-Path $env:SystemRoot 'Temp\UpdateDock-install.json') -Encoding UTF8&quot;"
-                      Execute="immediate"
-                      Impersonate="no"
-                      Return="check" />
+        <CustomAction Id="WriteInstallProps" Script="vbscript" Execute="immediate" Impersonate="no" Return="check"><![CDATA[
+Dim fso, file, path
+path = Session.Property("WindowsFolder") & "Temp\UpdateDock-install.json"
+Set fso = CreateObject("Scripting.FileSystemObject")
+Set file = fso.CreateTextFile(path, True, False)
+file.Write "{""AppEngine"":""" & Session.Property("APPENGINE") & """,""CheckFrequency"":""" & Session.Property("CHECKFREQUENCY") & """,""QuietHours"":""" & Session.Property("QUIETHOURS") & """,""RestartMode"":""" & Session.Property("RESTARTMODE") & """,""AutoStart"":""" & Session.Property("AUTOSTART") & """,""UpdateStore"":""" & Session.Property("UPDATESTORE") & """,""UpdateOffice"":""" & Session.Property("UPDATEOFFICE") & """,""UpdateDrivers"":""" & Session.Property("UPDATEDRIVERS") & """}"
+file.Close
+]]></CustomAction>
         <CustomAction Id="InitializeUpdateDock"
                       Directory="INSTALLDIR"
                       ExeCommand="C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File worker\Initialize-UpdateDock.ps1"

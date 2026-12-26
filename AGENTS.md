@@ -147,7 +147,7 @@ Public properties (Secure):
 
 Install custom actions use `Impersonate="no"`. Immediate Type 34 actions can expand MSI properties, but they run while the execute sequence is still being built, before deferred `InstallFiles` copies scripts. Deferred Type 34 `ExeCommand` lines do not expand `[CustomActionData]` or `[INSTALLDIR]`.
 
-- `WriteInstallProps` runs immediately and writes the public MSI properties to `%SystemRoot%\Temp\UpdateDock-install.json`.
+- `WriteInstallProps` is an immediate VBScript action that writes the public MSI properties to `%SystemRoot%\Temp\UpdateDock-install.json`. PowerShell `-Command` text cannot carry `@{...}` here: Windows Installer strips `{ }` when the braces contain `[PROPERTY]` references.
 - Install/upgrade: deferred `InitializeUpdateDock` runs after `InstallFiles` from `Directory="INSTALLDIR"` with `-File worker\Initialize-UpdateDock.ps1`. `System64Folder` must be declared under `WindowsFolder` for the property writer.
 - Uninstall: deferred `CleanupUpdateDock` runs before `RemoveFiles` when `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`, while the worker script is still on disk.
 - Bundle worker scripts with `"../../worker/": "worker/"` so they install to `Program Files\UpdateDock\worker`. A list entry of `../../worker` is rewritten by Tauri to `_up_/_up_/worker`.
