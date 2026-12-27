@@ -482,9 +482,16 @@ try {
     $visibleWaiting = @(Get-UpdateDockVisibleWaiting -Waiting $waiting)
 
     $overall = Get-UpdateDockOverallStatus -Queue $queue -Waiting $visibleWaiting -History $history
+    $activeText = $null
+    $activePhase = $null
+    if ($overall -eq 'updating') {
+        $activeText = 'Updating apps...'
+        $activePhase = 'apps'
+    }
     $state = New-UpdateDockState -OverallStatus $overall -WingetPath $winget -PolicySnapshot $config.policy `
         -Queue $queue -Waiting $waiting -History $history -LastCheckAt $now `
-        -LastSuccessAt $(if ($previous) { $previous.lastSuccessAt } else { $null })
+        -LastSuccessAt $(if ($previous) { $previous.lastSuccessAt } else { $null }) `
+        -CheckPhase $activePhase -CheckStatusText $activeText
     Write-UpdateDockAtomicJson -Path $paths.State -Object $state
 
     if ($DryRun -or -not $config.policy.autoUpdate -or $paused -or -not $preflight.AllowHeavy) {
@@ -551,14 +558,16 @@ try {
         $queue[$i].progress = 15
         $overall = 'updating'
         $state = New-UpdateDockState -OverallStatus $overall -WingetPath $winget -PolicySnapshot $config.policy `
-            -Queue $queue -Waiting $waiting -History $history -LastCheckAt $now -LastSuccessAt $lastSuccess
+            -Queue $queue -Waiting $waiting -History $history -LastCheckAt $now -LastSuccessAt $lastSuccess `
+            -CheckPhase 'apps' -CheckStatusText 'Updating apps...'
         Write-UpdateDockAtomicJson -Path $paths.State -Object $state
 
         $queue[$i].status = 'installing'
         $queue[$i].phase = 'installing'
         $queue[$i].progress = 70
         $state = New-UpdateDockState -OverallStatus 'updating' -WingetPath $winget -PolicySnapshot $config.policy `
-            -Queue $queue -Waiting $waiting -History $history -LastCheckAt $now -LastSuccessAt $lastSuccess
+            -Queue $queue -Waiting $waiting -History $history -LastCheckAt $now -LastSuccessAt $lastSuccess `
+            -CheckPhase 'apps' -CheckStatusText 'Updating apps...'
         Write-UpdateDockAtomicJson -Path $paths.State -Object $state
 
         $source = $null

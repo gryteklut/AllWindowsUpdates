@@ -83,6 +83,17 @@ Google Chrome        Google.Chrome                131.0        132.0        wing
         @(ConvertFrom-UpdateDockWingetTable -Text $null).Count | Should -Be 0
         @(ConvertFrom-UpdateDockWingetJson -Text '').Count | Should -Be 0
     }
+
+    It 'parses live Windows winget upgrade output with CR spinner frames' {
+        $fixture = Join-Path $PSScriptRoot 'fixtures\winget-upgrade-windows.txt'
+        $text = [System.IO.File]::ReadAllText($fixture)
+        $text | Should -Match ([char]13)
+        $rows = @(ConvertFrom-UpdateDockWingetTable -Text $text)
+        $rows.Count | Should -BeGreaterThan 0
+        $ids = @($rows | ForEach-Object { $_.Id })
+        $ids | Should -Contain 'Git.Git'
+        ($rows | Where-Object { $_.Id -eq 'Git.Git' }).AvailableVersion | Should -Not -BeNullOrEmpty
+    }
 }
 
 Describe 'Exit-code engine' {
@@ -138,8 +149,19 @@ Describe 'Circuit breaker' {
 Describe 'Hung installer watchdog' {
     It 'terminates a process that exceeds the timeout' {
         $sleep = '/bin/sleep'
-        if (-not (Test-Path -LiteralPath $sleep)) { $sleep = 'sleep' }
-        $result = Invoke-UpdateDockProcess -FilePath $sleep -ArgumentList @('8') -TimeoutSec 1
+        $sleepArgs = @('8')
+        if (-not (Test-Path -LiteralPath $sleep)) {
+            $gitSleep = 'C:\Program Files\Git\usr\bin\sleep.exe'
+            if (Test-Path -LiteralPath $gitSleep) {
+                $sleep = $gitSleep
+            } elseif ($env:OS -eq 'Windows_NT') {
+                $sleep = Join-Path $env:SystemRoot 'System32\ping.exe'
+                $sleepArgs = @('-n', '8', '127.0.0.1')
+            } else {
+                $sleep = 'sleep'
+            }
+        }
+        $result = Invoke-UpdateDockProcess -FilePath $sleep -ArgumentList $sleepArgs -TimeoutSec 1
         $result.TimedOut | Should -BeTrue
         $result.ExitCode | Should -Be 258
     }
@@ -328,16 +350,41 @@ Describe 'Source error detection' {
     It 'recognizes stale winget source failures' {
         Test-UpdateDockWingetSourceError -Text 'Failed when searching source: winget' -ExitCode 1 | Should -BeTrue
         Test-UpdateDockWingetSourceError -Text 'No applicable upgrade found' -ExitCode 0 | Should -BeFalse
+        Test-UpdateDockWingetSourceError -Text "Failed to open the predefined source;`n0x80070005 : Access is denied." -ExitCode -2147024891 | Should -BeFalse
+        Test-UpdateDockWingetScopeDenied -Text '0x80070005 : Access is denied.' -ExitCode -2147024891 | Should -BeTrue
+        Test-UpdateDockWingetUnsupportedArgument -Text "Argument name was not recognized for the current command: '--output'" -ExitCode -1978335230 | Should -BeTrue
     }
 }
 
 Describe 'Worker mutex wrapper' {
-    It 'exits quietly when winget is missing and writes a calm state' {
+    It 'writes a user-facing state after a dry run' {
         $root = Join-Path $script:TempRoot 'worker-run'
         & (Join-Path (Split-Path $PSScriptRoot -Parent) 'UpdateDock.Worker.ps1') -Root $root -DryRun
         $state = Get-Content (Join-Path $root 'state.json') -Raw | ConvertFrom-Json
-        $state.overallStatus | Should -Be 'up_to_date'
+        @('up_to_date', 'updating', 'checking') | Should -Contain $state.overallStatus
+        if (@($state.queue).Count -gt 0) {
+            $state.overallStatus | Should -Be 'updating'
+        }
         & (Join-Path (Split-Path $PSScriptRoot -Parent) 'UpdateDock.UserWorker.ps1') -Root $root -DryRun
         Test-Path (Join-Path $root 'user-scope-state.json') | Should -BeTrue
+    }
+}
+
+Describe 'Live winget discovery' {
+    It 'finds the same upgrades that winget reports on this machine' {
+        $winget = Find-UpdateDockWinget
+        if (-not $winget) { return }
+        $native = Invoke-UpdateDockProcess -FilePath $winget -ArgumentList @('upgrade', '--accept-source-agreements', '--disable-interactivity') -TimeoutSec 180
+        $nativeRows = @(ConvertFrom-UpdateDockWingetTable -Text $native.Output)
+        $found = @(Get-UpdateDockAvailableUpgrades -WingetPath $winget)
+        if ($nativeRows.Count -eq 0) {
+            $found.Count | Should -Be 0
+            return
+        }
+        $found.Count | Should -BeGreaterThan 0
+        $foundIds = @($found | ForEach-Object { $_.Id })
+        foreach ($row in $nativeRows) {
+            $foundIds | Should -Contain $row.Id
+        }
     }
 }

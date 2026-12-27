@@ -57,16 +57,16 @@ export function deviceAreActive(device: DeviceUpdateState | null | undefined): b
   );
 }
 
+export function isActiveWork(state: UpdateState | null): boolean {
+  if (!state) return true;
+  if (state.overallStatus === "checking" || state.overallStatus === "updating") return true;
+  if (state.checkStatusText?.trim()) return true;
+  return appsAreActive(state) || windowsAreActive(state.windows) || deviceAreActive(state.device);
+}
+
 export function userFacingStatus(state: UpdateState | null): OverallStatus {
   if (!state) return "checking";
-  if (
-    appsAreActive(state) ||
-    windowsAreActive(state.windows) ||
-    deviceAreActive(state.device) ||
-    state.overallStatus === "checking"
-  ) {
-    return "updating";
-  }
+  if (isActiveWork(state)) return "updating";
   return "up_to_date";
 }
 
@@ -126,19 +126,23 @@ export function checkedSourcesLine(
 
 export function liveCheckStatusText(state: UpdateState | null, fallback = t("checkingForUpdates")): string {
   const text = state?.checkStatusText?.trim();
-  return text || fallback;
+  if (text) return text;
+  if (state?.overallStatus === "updating") return t("updating");
+  return fallback;
 }
 
 export function shouldDisplayCheckStatus(state: UpdateState | null): boolean {
   if (!state) return false;
-  if (appsAreActive(state) || deviceAreActive(state.device)) return false;
-  if (state.overallStatus === "checking") return true;
+  if (appsAreActive(state) || deviceAreActive(state.device) || windowsAreActive(state.windows)) return false;
+  if (state.overallStatus === "checking" || state.overallStatus === "updating") return true;
   return Boolean(state.checkStatusText?.trim());
 }
 
 export function isResting(state: UpdateState | null): boolean {
   if (!state) return false;
   if (shouldDisplayCheckStatus(state)) return false;
+  if (state.overallStatus === "checking" || state.overallStatus === "updating") return false;
+  if (state.checkStatusText?.trim()) return false;
   if (appsAreActive(state) || windowsAreActive(state.windows) || deviceAreActive(state.device)) return false;
   const windows = state.windows;
   if (windows && !windows.failed && (windows.status === "restart_tonight" || windows.status === "deferred")) {

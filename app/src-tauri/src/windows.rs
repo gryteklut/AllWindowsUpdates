@@ -221,11 +221,37 @@ pub fn merge_unified_state(mut apps: Value, windows: Value, device: Value, setti
             .map(|status| status == "updating")
             .unwrap_or(false);
         let device_busy = obj.get("device").map(device_is_busy).unwrap_or(false);
-        let checking = obj.get("overallStatus").and_then(|v| v.as_str()) == Some("checking");
-        if apps_busy || windows_busy || device_busy {
+        let apps_status = obj
+            .get("overallStatus")
+            .and_then(|v| v.as_str())
+            .unwrap_or("up_to_date")
+            .to_string();
+        let check_text = obj
+            .get("checkStatusText")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(|text| text.to_string());
+        let checking = apps_status == "checking";
+        let updating = apps_status == "updating";
+        if apps_busy || windows_busy || device_busy || updating {
             obj.insert("overallStatus".into(), Value::String("updating".into()));
-        } else if checking {
+            if check_text.is_none() {
+                let fallback = if apps_busy || windows_busy || device_busy || updating {
+                    "Updating..."
+                } else {
+                    "Checking for updates..."
+                };
+                obj.insert("checkStatusText".into(), Value::String(fallback.into()));
+            }
+        } else if checking || check_text.is_some() {
             obj.insert("overallStatus".into(), Value::String("checking".into()));
+            if check_text.is_none() {
+                obj.insert(
+                    "checkStatusText".into(),
+                    Value::String("Checking for updates...".into()),
+                );
+            }
         } else {
             obj.insert("overallStatus".into(), Value::String("up_to_date".into()));
         }
@@ -389,6 +415,21 @@ mod tests {
         let merged = merge_unified_state(apps, windows, default_device_state(), default_settings());
         assert_eq!(merged["overallStatus"], "checking");
         assert_eq!(merged["checkStatusText"], "Checking apps…");
+    }
+
+    #[test]
+    fn keeps_updating_status_when_queue_is_empty() {
+        let apps = json!({
+            "overallStatus": "updating",
+            "queue": []
+        });
+        let windows = json!({
+            "status": "up_to_date",
+            "failed": false
+        });
+        let merged = merge_unified_state(apps, windows, default_device_state(), default_settings());
+        assert_eq!(merged["overallStatus"], "updating");
+        assert_eq!(merged["checkStatusText"], "Updating...");
     }
 
     #[test]
