@@ -19,6 +19,8 @@ Describe 'Semantic winget resolution' {
         $info.Arch | Should -Be 'x64'
         $arm = Get-UpdateDockDesktopAppInstallerInfo -FolderName 'Microsoft.DesktopAppInstaller_1.21.0.0_arm64__8wekyb3d8bbwe'
         $arm.Arch | Should -Be 'arm64'
+        $neutral = Get-UpdateDockDesktopAppInstallerInfo -FolderName 'Microsoft.DesktopAppInstaller_1.20.0.0_neutral__8wekyb3d8bbwe'
+        $neutral.Arch | Should -Be 'neutral'
     }
 
     It 'sorts versions semantically rather than as strings' {
@@ -32,6 +34,15 @@ Describe 'Semantic winget resolution' {
         $x64.Version | Should -Be ([version]'1.10.0.0')
         $arm = Select-UpdateDockWingetCandidate -Candidates $candidates -Architecture 'ARM64'
         $arm.Path | Should -Be 'arm'
+    }
+
+    It 'falls back to a neutral DesktopAppInstaller package' {
+        $candidates = @(
+            [pscustomobject]@{ Name = 'Microsoft.DesktopAppInstaller_1.22.0.0_neutral__8wekyb3d8bbwe'; Path = 'neutral' }
+        )
+        $picked = Select-UpdateDockWingetCandidate -Candidates $candidates -Architecture 'AMD64'
+        $picked.Path | Should -Be 'neutral'
+        $picked.Arch | Should -Be 'neutral'
     }
 }
 

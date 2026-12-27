@@ -180,20 +180,20 @@ try {
 
     function Invoke-CheckedStoreOffice {
         if ($storeOn) {
-            Write-UpdateDockCheckPhase -Phase 'store' -Text 'Checking Store…'
+            Write-UpdateDockCheckPhase -Phase 'store' -Text 'Checking Store...'
             Invoke-UpdateDockStoreOfficePass -Install:$installApps -StoreOnly
         }
         if ($officeOn) {
-            Write-UpdateDockCheckPhase -Phase 'office' -Text 'Checking Office…'
+            Write-UpdateDockCheckPhase -Phase 'office' -Text 'Checking Office...'
             Invoke-UpdateDockStoreOfficePass -Install:$installApps -OfficeOnly
         }
     }
 
     function Invoke-CheckedWindowsAndDrivers {
-        Write-UpdateDockCheckPhase -Phase 'windows' -Text 'Checking Windows updates…'
+        Write-UpdateDockCheckPhase -Phase 'windows' -Text 'Checking Windows updates...'
         Invoke-UpdateDockWindowsPass -Install:$installWindows -Resume:$resumeWindows
         if ($driversPresent) {
-            Write-UpdateDockCheckPhase -Phase 'drivers' -Text 'Checking drivers…'
+            Write-UpdateDockCheckPhase -Phase 'drivers' -Text 'Checking drivers...'
             Invoke-UpdateDockDevicePass -Install:$installDrivers
         } else {
             Invoke-UpdateDockDevicePass -Install:$false
@@ -273,12 +273,12 @@ try {
     } catch {}
 
     if ($forceCheck) {
-        Write-UpdateDockCheckPhase -Phase 'starting' -Text 'Checking for updates…'
+        Write-UpdateDockCheckPhase -Phase 'starting' -Text 'Checking for updates...'
     }
 
     if ($useWau) {
         Write-WorkerLog 'Using the installed app-update engine; standalone upgrades are skipped.'
-        Write-UpdateDockCheckPhase -Phase 'apps' -Text 'Checking apps…'
+        Write-UpdateDockCheckPhase -Phase 'apps' -Text 'Checking apps...'
         Invoke-CheckedStoreOffice
         Invoke-CheckedWindowsAndDrivers
         $extraQueue = @(Merge-UpdateDockStoreOfficeQueue -Queue @())
@@ -311,11 +311,23 @@ try {
     if ($signals.Count -gt 0) { Clear-UpdateDockSignals -Root $paths.Root }
 
     $winget = Find-UpdateDockWinget
+    if (-not $winget -and (Test-UpdateDockWingetRepairDue -Root $paths.Root)) {
+        Write-WorkerLog 'winget.exe was not found in SYSTEM context; attempting repair.'
+        try {
+            $winget = Repair-UpdateDockWinget -Root $paths.Root
+        } catch {
+            Write-WorkerLog "winget repair failed: $($_.Exception.Message)"
+            $winget = $null
+        }
+        $stampResult = 'missing'
+        if ($winget) { $stampResult = 'found' }
+        try { Set-UpdateDockWingetRepairStamp -Root $paths.Root -Result $stampResult } catch {}
+    }
     $now = [datetime]::UtcNow.ToString('o')
 
     if (-not $winget) {
         Write-WorkerLog 'winget.exe was not found in SYSTEM context.'
-        Write-UpdateDockCheckPhase -Phase 'apps' -Text 'Checking apps…'
+        Write-UpdateDockCheckPhase -Phase 'apps' -Text 'Checking apps...'
         Invoke-CheckedStoreOffice
         Invoke-CheckedWindowsAndDrivers
         $extraQueue = @(Merge-UpdateDockStoreOfficeQueue -Queue @())
@@ -327,8 +339,8 @@ try {
 
     Write-WorkerLog "Using winget: $winget"
 
-    Write-UpdateDockCheckPhase -Phase 'apps' -Text 'Checking apps…'
-    $checking = New-UpdateDockState -OverallStatus 'checking' -WingetPath $winget -PolicySnapshot $config.policy -History $history -LastCheckAt $now -Waiting $prevWaiting -CheckPhase 'apps' -CheckStatusText 'Checking apps…'
+    Write-UpdateDockCheckPhase -Phase 'apps' -Text 'Checking apps...'
+    $checking = New-UpdateDockState -OverallStatus 'checking' -WingetPath $winget -PolicySnapshot $config.policy -History $history -LastCheckAt $now -Waiting $prevWaiting -CheckPhase 'apps' -CheckStatusText 'Checking apps...'
     Write-UpdateDockAtomicJson -Path $paths.State -Object $checking
 
     $upgrades = @()

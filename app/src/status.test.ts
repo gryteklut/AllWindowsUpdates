@@ -5,6 +5,8 @@ import {
   checkedSourcesLine,
   containsBannedUiCopy,
   isResting,
+  liveCheckStatusText,
+  shouldDisplayCheckStatus,
   publicAsset,
   shortName,
   trayIconFor,
@@ -102,6 +104,18 @@ describe("status", () => {
     const state = scenarioState("uptodate");
     expect(visibleHistory(state.history).map((item) => shortName(item.name))).toEqual(["7-Zip", "Notepad++"]);
     expect(isResting(state)).toBe(true);
+  });
+
+  it("shows the live check phrase when a check is already in progress", () => {
+    const state = {
+      ...scenarioState("uptodate"),
+      overallStatus: "checking" as const,
+      checkStatusText: "Checking Store...",
+      queue: [],
+    };
+    expect(shouldDisplayCheckStatus(state)).toBe(true);
+    expect(liveCheckStatusText(state)).toBe("Checking Store...");
+    expect(isResting(state)).toBe(false);
   });
 });
 
