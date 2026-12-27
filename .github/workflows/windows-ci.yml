@@ -4,6 +4,7 @@ on:
   push:
     branches: [main, "cursor/**"]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   validate:
@@ -52,6 +53,7 @@ jobs:
             Get-ChildItem worker -Filter *.psm1 -Recurse
             Get-ChildItem intune -Filter *.ps1
             Get-ChildItem wau-mod -Filter *.ps1 -Recurse
+            Get-Item install.ps1
           )
           foreach ($f in $files) {
             $tokens = $null
@@ -120,3 +122,87 @@ jobs:
             worker-live.log
             worker-live.err.log
             programdata-logs/
+
+  publish-latest:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-latest-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download MSI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: updatedock-msi
+          path: dist
+
+      - name: Prepare UpdateDock.msi and SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          mapfile -t msis < <(find dist -type f -name '*.msi' | sort)
+          if [ "${#msis[@]}" -ne 1 ]; then
+            echo "Expected a single MSI in the updatedock-msi artifact, found ${#msis[@]}."
+            find dist -type f -print
+            exit 1
+          fi
+          mv "${msis[0]}" UpdateDock.msi
+          sha256sum UpdateDock.msi > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Verify origin/main has not moved past this commit
+        id: main_guard
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          main_sha="$(git rev-parse origin/main)"
+          if [ "$main_sha" = "$GITHUB_SHA" ]; then
+            echo "origin/main is still $GITHUB_SHA."
+            exit 0
+          fi
+          if git merge-base --is-ancestor "$GITHUB_SHA" "$main_sha"; then
+            echo "origin/main moved from $GITHUB_SHA to $main_sha; skipping publish so a newer green build can take latest."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "GITHUB_SHA $GITHUB_SHA is not on origin/main ($main_sha)."
+          exit 1
+
+      - name: Publish rolling latest release
+        if: steps.main_guard.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          short_sha="${GITHUB_SHA:0:7}"
+          sha256="$(awk '{print $1}' SHA256SUMS.txt)"
+          notes="$(printf '%s\n' \
+            "Green build of \`main\` at \`${short_sha}\`." \
+            "" \
+            "SHA-256: \`${sha256}\`" \
+            "" \
+            "Install from elevated PowerShell:" \
+            "" \
+            '```powershell' \
+            "irm https://raw.githubusercontent.com/gryteklut/AllWindowsUpdates/main/install.ps1 | iex" \
+            '```')"
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest UpdateDock.msi SHA256SUMS.txt --clobber
+            gh release edit latest --title "Latest build" --notes "$notes" --latest
+          else
+            gh release create latest UpdateDock.msi SHA256SUMS.txt \
+              --title "Latest build" \
+              --notes "$notes" \
+              --latest \
+              --target "$GITHUB_SHA"
+          fi
+
+          git tag -f latest "$GITHUB_SHA"
+          git push origin "refs/tags/latest" --force

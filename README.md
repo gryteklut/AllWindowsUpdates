@@ -6,6 +6,16 @@ The flyout stays quiet: everyday language, no failure badges, and a default rest
 
 ## Install
 
+Download the latest installer:
+
+[UpdateDock.msi](https://github.com/gryteklut/AllWindowsUpdates/releases/download/latest/UpdateDock.msi)
+
+Or run this in an elevated PowerShell prompt:
+
+```powershell
+irm https://raw.githubusercontent.com/gryteklut/AllWindowsUpdates/main/install.ps1 | iex
+```
+
 Silent install:
 
 ```powershell
