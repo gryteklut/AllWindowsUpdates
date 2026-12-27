@@ -221,8 +221,11 @@ pub fn merge_unified_state(mut apps: Value, windows: Value, device: Value, setti
             .map(|status| status == "updating")
             .unwrap_or(false);
         let device_busy = obj.get("device").map(device_is_busy).unwrap_or(false);
+        let checking = obj.get("overallStatus").and_then(|v| v.as_str()) == Some("checking");
         if apps_busy || windows_busy || device_busy {
             obj.insert("overallStatus".into(), Value::String("updating".into()));
+        } else if checking {
+            obj.insert("overallStatus".into(), Value::String("checking".into()));
         } else {
             obj.insert("overallStatus".into(), Value::String("up_to_date".into()));
         }
@@ -369,6 +372,23 @@ mod tests {
         let normalized = normalize_windows_state(failed);
         assert_eq!(user_facing_windows_status(&normalized), "up_to_date");
         assert_eq!(normalized["status"], "up_to_date");
+    }
+
+    #[test]
+    fn keeps_checking_status_when_idle() {
+        let apps = json!({
+            "overallStatus": "checking",
+            "checkPhase": "apps",
+            "checkStatusText": "Checking apps…",
+            "queue": []
+        });
+        let windows = json!({
+            "status": "up_to_date",
+            "failed": false
+        });
+        let merged = merge_unified_state(apps, windows, default_device_state(), default_settings());
+        assert_eq!(merged["overallStatus"], "checking");
+        assert_eq!(merged["checkStatusText"], "Checking apps…");
     }
 
     #[test]

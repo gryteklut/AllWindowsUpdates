@@ -37,6 +37,7 @@ const required = [
   'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE',
   "{{product_name}}",
   "{{resources}}",
+  'Id="LaunchApplication" Impersonate="yes"',
 ];
 
 let failed = false;
@@ -61,6 +62,14 @@ if (opens !== 1 || closes !== 1) {
 if (!xml.includes('Id="InitializeUpdateDock"') || !xml.includes('Id="CleanupUpdateDock"')) {
   console.error("FAIL: missing install custom actions");
   failed = true;
+}
+
+const tauriConf = readFileSync(join(root, "app/src-tauri/tauri.conf.json"), "utf8");
+if (/"trayIcon"\s*:/.test(tauriConf)) {
+  console.error("FAIL: tauri.conf.json must not define trayIcon when Rust builds the tray");
+  failed = true;
+} else {
+  console.log("OK: no duplicate trayIcon in tauri.conf.json");
 }
 
 if (failed) process.exit(1);

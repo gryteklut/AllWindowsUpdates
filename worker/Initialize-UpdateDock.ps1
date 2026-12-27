@@ -136,9 +136,14 @@ if ($Uninstall) {
 }
 
 $paths = Initialize-UpdateDockDirectories -Root $DataRoot
+$webviewRoot = Join-Path $paths.Root 'WebView2'
+if (-not (Test-Path -LiteralPath $webviewRoot)) {
+    New-Item -ItemType Directory -Path $webviewRoot -Force | Out-Null
+}
 Set-UpdateDockAcl -Path $paths.Root
 Set-UpdateDockAcl -Path $paths.Logs
 Set-UpdateDockAcl -Path $paths.Signals -UsersWrite
+Set-UpdateDockAcl -Path $webviewRoot -UsersWrite
 
 $configDest = $paths.Config
 if (-not (Test-Path -LiteralPath $configDest)) {
@@ -178,6 +183,7 @@ if (-not (Test-Path -LiteralPath $configDest)) {
     Write-UpdateDockAtomicJson -Path $configDest -Object $cfg
 } else {
     $existing = Get-UpdateDockConfig -Root $DataRoot
+    $existing = Merge-UpdateDockUserSettings -Config $existing -Root $DataRoot
     Write-UpdateDockAtomicJson -Path $configDest -Object $existing
 }
 
@@ -198,6 +204,15 @@ if (-not $SkipTask) {
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $taskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($startup, $repeat) -Principal $principal -Settings $taskSettings -Force | Out-Null
+    try {
+        $taskService = New-Object -ComObject 'Schedule.Service'
+        $taskService.Connect()
+        $registered = $taskService.GetFolder('\').GetTask($taskName)
+        # Allow the signed-in user to start a check from the tray without elevation.
+        $registered.SetSecurityDescriptor('D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;AU)', 0)
+    } catch {
+        Write-InitLog "Could not grant Users run access on ${taskName}: $($_.Exception.Message)"
+    }
 
     $userWorker = Join-Path $InstallRoot 'worker\UpdateDock.UserWorker.ps1'
     if (-not (Test-Path -LiteralPath $userWorker)) {
@@ -212,16 +227,18 @@ if (-not $SkipTask) {
         Register-ScheduledTask -TaskName $userTask -Action $userAction -Trigger $userTrigger -Principal $userPrincipal -Settings $userSettings -Force | Out-Null
     }
 
+    # HKLM Run is the single tray autostart path. A second UpdateDock-Tray logon
+    # task used to launch another process and produced duplicate tray icons.
+    try {
+        Unregister-ScheduledTask -TaskName $uiTask -Confirm:$false -ErrorAction SilentlyContinue
+    } catch {}
+
     if ($AutoStart -eq '1') {
         $desktopExe = Join-Path $InstallRoot 'UpdateDock.exe'
         if (-not (Test-Path -LiteralPath $desktopExe)) {
             $desktopExe = Join-Path $InstallRoot 'updatedock.exe'
         }
         if (Test-Path -LiteralPath $desktopExe) {
-            $uiAction = New-ScheduledTaskAction -Execute $desktopExe
-            $uiTrigger = New-ScheduledTaskTrigger -AtLogOn
-            $uiPrincipal = New-ScheduledTaskPrincipal -GroupId 'Users' -RunLevel Limited
-            Register-ScheduledTask -TaskName $uiTask -Action $uiAction -Trigger $uiTrigger -Principal $uiPrincipal -Force | Out-Null
             try {
                 if (-not (Test-Path -LiteralPath $runKey)) {
                     New-Item -Path $runKey -Force | Out-Null

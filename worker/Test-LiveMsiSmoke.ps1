@@ -223,6 +223,8 @@ try {
     try { $runValue = (Get-ItemProperty -LiteralPath $runKey -Name 'UpdateDock' -ErrorAction Stop).UpdateDock } catch { $runValue = $null }
     Assert-True (-not [string]::IsNullOrWhiteSpace([string]$runValue)) 'HKLM Run autostart entry UpdateDock exists'
     Assert-True ([string]$runValue -match 'UpdateDock\.exe|updatedock\.exe') 'HKLM Run autostart points at the tray executable'
+    $trayTask = Get-ScheduledTask -TaskName 'UpdateDock-Tray' -ErrorAction SilentlyContinue
+    Assert-True (-not $trayTask) 'UpdateDock-Tray logon task is absent so autostart cannot spawn a second tray icon'
 
     Write-Smoke 'Step 3: run the installed worker live'
     Stop-UpdateDockTasks

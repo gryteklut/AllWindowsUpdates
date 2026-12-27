@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   hideNativeFlyout,
+  listenNativeCheck,
   listenNativeFlyout,
   listenNativeState,
   loadNativeConfig,
@@ -12,8 +13,11 @@ import { defaultConfig, defaultSettings } from "./config";
 import { t } from "./i18n";
 import { isTauriRuntime, MockUnifiedEngine } from "./mock/engine";
 import { BackIcon, GearIcon, RefreshIcon } from "./icons";
+import { flyoutWindowHeight, measureFlyoutHeight } from "./flyout";
 import { prefersReducedMotion, useDrawer } from "./motion";
 import {
+  checkedSourcesLine,
+  liveCheckStatusText,
   defaultedSettings,
   heroIconFor,
   isResting,
@@ -87,6 +91,11 @@ export default function App() {
   const [clock, setClock] = useState(taskbarClock);
   const [refreshSpin, setRefreshSpin] = useState(false);
   const [draft, setDraft] = useState<UnifiedSettings>(defaultSettings);
+  const [checkPhase, setCheckPhase] = useState<"idle" | "checking" | "summary">("idle");
+  const checkStartedAt = useRef<string | null>(null);
+  const summaryTimerRef = useRef<number | null>(null);
+  const stateRef = useRef<UpdateState | null>(null);
+  stateRef.current = state;
 
   useEffect(() => {
     document.documentElement.lang = "en";
@@ -164,14 +173,15 @@ export default function App() {
     if (!native || !flyoutRef.current) return;
     const node = flyoutRef.current;
     const sync = () => {
-      const height = Math.ceil(node.getBoundingClientRect().height);
-      void resizeNativeFlyout(height);
+      const measured = measureFlyoutHeight(node);
+      node.classList.toggle("overflowing", measured > 520);
+      void resizeNativeFlyout(flyoutWindowHeight(measured));
     };
     sync();
     const observer = new ResizeObserver(sync);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [native, state, settingsOpen]);
+  }, [native, state, settingsOpen, checkPhase]);
 
   useEffect(() => {
     if (!flyoutOpen || !flyoutRef.current) return;
@@ -190,11 +200,58 @@ export default function App() {
     return () => stop();
   }, [native]);
 
+  useEffect(() => {
+    if (!native) return;
+    let stop = () => undefined as void;
+    void listenNativeCheck(() => markChecking()).then((unsub) => {
+      stop = unsub;
+    });
+    return () => stop();
+  }, [native]);
+
+  useEffect(() => {
+    if (checkPhase !== "checking" || !state) return;
+    if (state.overallStatus === "checking") return;
+    const started = checkStartedAt.current;
+    const progressed = started != null && state.lastCheckAt != null && state.lastCheckAt !== started;
+    if (!progressed && native) return;
+    if (isResting(state)) {
+      setCheckPhase("summary");
+      if (summaryTimerRef.current != null) window.clearTimeout(summaryTimerRef.current);
+      summaryTimerRef.current = window.setTimeout(() => {
+        summaryTimerRef.current = null;
+        setCheckPhase("idle");
+      }, 10_000);
+      return;
+    }
+    setCheckPhase("idle");
+  }, [checkPhase, native, state]);
+
+  useEffect(() => {
+    if (checkPhase !== "checking") return;
+    const id = window.setTimeout(() => {
+      if (state && isResting(state)) {
+        setCheckPhase("summary");
+        summaryTimerRef.current = window.setTimeout(() => {
+          summaryTimerRef.current = null;
+          setCheckPhase("idle");
+        }, 10_000);
+      } else {
+        setCheckPhase("idle");
+      }
+    }, 20_000);
+    return () => window.clearTimeout(id);
+  }, [checkPhase, state]);
+
   const shownQueue = visibleQueue(state?.queue ?? []);
   const shownDeviceQueue = visibleDeviceQueue(state?.device);
   const status = userFacingStatus(state);
-  const resting = isResting(state) && !settingsDrawer.present;
-  const split = !isResting(state) && !settingsOpen;
+  const checkingNow = checkPhase === "checking" || state?.overallStatus === "checking";
+  const summaryLine =
+    checkPhase === "summary" && isResting(state) ? checkedSourcesLine(state, draft) : null;
+  const checkingText = liveCheckStatusText(state);
+  const resting = isResting(state) && !settingsDrawer.present && !checkingNow && !summaryLine;
+  const split = !isResting(state) && !settingsOpen && !checkingNow;
   const appliedTheme = resolveTheme(themeMode);
   const restartPending = Boolean(state?.windows.restartPending && !state.windows.failed);
 
@@ -215,6 +272,31 @@ export default function App() {
       closeTimerRef.current = null;
     }
     setFlyoutOpen(true);
+    clearCheckFeedback();
+  }
+
+  function clearCheckFeedback() {
+    if (summaryTimerRef.current != null) {
+      window.clearTimeout(summaryTimerRef.current);
+      summaryTimerRef.current = null;
+    }
+    checkStartedAt.current = null;
+    setCheckPhase("idle");
+  }
+
+  function markChecking() {
+    if (summaryTimerRef.current != null) {
+      window.clearTimeout(summaryTimerRef.current);
+      summaryTimerRef.current = null;
+    }
+    checkStartedAt.current = stateRef.current?.lastCheckAt ?? "";
+    setCheckPhase("checking");
+    setRefreshSpin(true);
+  }
+
+  function beginCheck() {
+    markChecking();
+    void act({ type: "check_now" });
   }
 
   function closeFlyout() {
@@ -222,6 +304,7 @@ export default function App() {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
+    clearCheckFeedback();
     setFlyoutOpen(false);
     setSettingsOpen(false);
     if (!native) return;
@@ -248,7 +331,7 @@ export default function App() {
 
   const flyout = (
     <section
-      className={`flyout${resting ? " calm" : ""}${query.freeze ? " still" : ""}`}
+      className={`flyout${resting ? " calm" : ""}${summaryLine ? " summary" : ""}${query.freeze ? " still" : ""}`}
       ref={flyoutRef}
       role="dialog"
       aria-modal="false"
@@ -286,15 +369,20 @@ export default function App() {
         ) : (
           <div className={`pane-swap${query.freeze ? " still" : ""}`}>
             <header className="flyout-header">
-              {status === "up_to_date" ? <CheckDraw /> : <img src={heroIconFor(status)} alt="" width={16} height={16} />}
+              {checkingNow ? (
+                <img src={heroIconFor("checking")} alt="" width={16} height={16} />
+              ) : status === "up_to_date" || summaryLine ? (
+                <CheckDraw />
+              ) : (
+                <img src={heroIconFor(status)} alt="" width={16} height={16} />
+              )}
               <div className="header-phrase" aria-live="polite">
-                {isResting(state) ? t("upToDate") : ""}
+                {checkingNow ? checkingText : summaryLine ? summaryLine : isResting(state) ? t("upToDate") : ""}
               </div>
               <button
                 className={`icon-btn${refreshSpin ? " spinning" : ""}`}
                 onClick={() => {
-                  setRefreshSpin(true);
-                  void act({ type: "check_now" });
+                  beginCheck();
                 }}
                 onAnimationEnd={() => setRefreshSpin(false)}
                 aria-label={t("checkNow")}

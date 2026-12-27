@@ -107,6 +107,28 @@ export function windowsPhrase(windows: WindowsUpdateState | null | undefined): s
   return t("upToDate");
 }
 
+export function checkedSourcesLine(
+  state: UpdateState | null,
+  settings?: UnifiedSettings | null,
+): string {
+  const resolved = settings ?? state?.settings;
+  const parts = [t("apps")];
+  if (resolved?.includeStoreOffice !== "Off") {
+    parts.push(t("store"));
+  }
+  parts.push(t("windows"));
+  const vendor = state?.device?.vendor;
+  if (resolved?.driversFirmware !== "Off" && vendor && vendor !== "none") {
+    parts.push(t("drivers"));
+  }
+  return `${t("noNewUpdates")} · ${parts.join(", ")}`;
+}
+
+export function liveCheckStatusText(state: UpdateState | null, fallback = t("checkingForUpdates")): string {
+  const text = state?.checkStatusText?.trim();
+  return text || fallback;
+}
+
 export function isResting(state: UpdateState | null): boolean {
   if (!state) return false;
   if (appsAreActive(state) || windowsAreActive(state.windows) || deviceAreActive(state.device)) return false;

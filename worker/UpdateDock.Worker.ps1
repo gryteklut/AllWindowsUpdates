@@ -37,6 +37,7 @@ try {
     $paths = Initialize-UpdateDockDirectories -Root $Root
     Invoke-UpdateDockLogHygiene -LogsDir $paths.Logs
     $config = Get-UpdateDockConfig -Root $paths.Root
+    Save-UpdateDockMergedConfig -Config $config -Root $paths.Root
 
     if ($config.PSObject.Properties['centralConfigUrl'] -and $config.centralConfigUrl) {
         $remote = Get-UpdateDockCentralConfig -Url ([string]$config.centralConfigUrl) -Root $paths.Root
@@ -80,7 +81,13 @@ try {
             'check_now' { $forceCheck = $true }
             'resume_windows' { $resumeWindows = $true; $forceCheck = $true }
             'restart_now' { $restartNow = $true }
-            'save_settings' { $config = Get-UpdateDockConfig -Root $paths.Root }
+            'save_settings' {
+                if ($action.settings) {
+                    $config = Merge-UpdateDockUserSettings -Config $config -Root $paths.Root -Settings $action.settings
+                } else {
+                    $config = Get-UpdateDockConfig -Root $paths.Root
+                }
+            }
             'defer' {
                 if ($action.packageId -and (Test-UpdateDockPackageId -PackageId ([string]$action.packageId))) {
                     $minutes = 60
@@ -101,6 +108,7 @@ try {
             }
         }
     }
+    Save-UpdateDockMergedConfig -Config $config -Root $paths.Root
 
     $batterySkip = 20
     if ($null -ne $config.policy.batterySkipBelow) { $batterySkip = [int]$config.policy.batterySkipBelow }
@@ -144,15 +152,51 @@ try {
     }
 
     function Invoke-UpdateDockStoreOfficePass {
-        param([switch]$Install)
+        param(
+            [switch]$Install,
+            [switch]$StoreOnly,
+            [switch]$OfficeOnly
+        )
         $script = Join-Path $PSScriptRoot 'StoreOffice.ps1'
         if (-not (Test-Path -LiteralPath $script)) { return }
         $params = @{ Root = $paths.Root }
         if ($Install) { $params.Install = $true }
+        if ($StoreOnly) { $params.StoreOnly = $true }
+        if ($OfficeOnly) { $params.OfficeOnly = $true }
         try {
             & $script @params
         } catch {
             Write-WorkerLog "Store and Office pass failed: $($_.Exception.Message)"
+        }
+    }
+
+    function Write-UpdateDockCheckPhase {
+        param(
+            [string]$Phase,
+            [string]$Text
+        )
+        Set-UpdateDockCheckStatus -Root $paths.Root -Phase $Phase -Text $Text -WingetPath $null -PolicySnapshot $config.policy -History $history -Waiting $prevWaiting
+    }
+
+    function Invoke-CheckedStoreOffice {
+        if ($storeOn) {
+            Write-UpdateDockCheckPhase -Phase 'store' -Text 'Checking Store…'
+            Invoke-UpdateDockStoreOfficePass -Install:$installApps -StoreOnly
+        }
+        if ($officeOn) {
+            Write-UpdateDockCheckPhase -Phase 'office' -Text 'Checking Office…'
+            Invoke-UpdateDockStoreOfficePass -Install:$installApps -OfficeOnly
+        }
+    }
+
+    function Invoke-CheckedWindowsAndDrivers {
+        Write-UpdateDockCheckPhase -Phase 'windows' -Text 'Checking Windows updates…'
+        Invoke-UpdateDockWindowsPass -Install:$installWindows -Resume:$resumeWindows
+        if ($driversPresent) {
+            Write-UpdateDockCheckPhase -Phase 'drivers' -Text 'Checking drivers…'
+            Invoke-UpdateDockDevicePass -Install:$installDrivers
+        } else {
+            Invoke-UpdateDockDevicePass -Install:$false
         }
     }
 
@@ -201,8 +245,6 @@ try {
     }
 
     $installWindows = ($forceCheck -or ($checkFrequency -ne 'Manual')) -and $preflight.AllowDownloads
-    Invoke-UpdateDockWindowsPass -Install:$installWindows -Resume:$resumeWindows
-
     $installApps = $forceCheck -or ($appsSchedule -ne 'Manual')
     if (-not $preflight.AllowDownloads) { $installApps = $false }
     $installDrivers = $true
@@ -210,11 +252,35 @@ try {
     if ($settings -and $settings.PSObject.Properties['updateDrivers'] -and -not [bool]$settings.updateDrivers) { $installDrivers = $false }
     if (-not $preflight.AllowHeavy) { $installDrivers = $false }
     if ($preflight.Reason) { Write-WorkerLog "Preflight hold: $($preflight.Reason)" }
-    Invoke-UpdateDockDevicePass -Install:$installDrivers
+
+    $storeOn = $true
+    $officeOn = $true
+    if ($settings -and [string]$settings.includeStoreOffice -eq 'Off') {
+        $storeOn = $false
+        $officeOn = $false
+    } else {
+        if ($settings -and $settings.PSObject.Properties['updateStore'] -and -not [bool]$settings.updateStore) { $storeOn = $false }
+        if ($settings -and $settings.PSObject.Properties['updateOffice'] -and -not [bool]$settings.updateOffice) { $officeOn = $false }
+    }
+    $driversPresent = $installDrivers
+    try {
+        $vendor = Get-UpdateDockDeviceVendor -Manufacturer $null
+        if (-not $vendor) {
+            $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue
+            if ($cs) { $vendor = Get-UpdateDockDeviceVendor -Manufacturer ([string]$cs.Manufacturer) }
+        }
+        if ($vendor -eq 'none') { $driversPresent = $false }
+    } catch {}
+
+    if ($forceCheck) {
+        Write-UpdateDockCheckPhase -Phase 'starting' -Text 'Checking for updates…'
+    }
 
     if ($useWau) {
         Write-WorkerLog 'Using the installed app-update engine; standalone upgrades are skipped.'
-        Invoke-UpdateDockStoreOfficePass -Install:$installApps
+        Write-UpdateDockCheckPhase -Phase 'apps' -Text 'Checking apps…'
+        Invoke-CheckedStoreOffice
+        Invoke-CheckedWindowsAndDrivers
         $extraQueue = @(Merge-UpdateDockStoreOfficeQueue -Queue @())
         $nowWau = [datetime]::UtcNow.ToString('o')
         $wauState = New-UpdateDockState -OverallStatus $(if ($extraQueue.Count -gt 0) { 'updating' } else { 'up_to_date' }) `
@@ -226,7 +292,8 @@ try {
 
     if ($appsSchedule -eq 'Manual' -and -not $forceCheck) {
         Write-WorkerLog 'App updates are set to Manual.'
-        Invoke-UpdateDockStoreOfficePass
+        Invoke-CheckedStoreOffice
+        Invoke-CheckedWindowsAndDrivers
         if ($signals.Count -gt 0) { Clear-UpdateDockSignals -Root $paths.Root }
         return
     }
@@ -248,7 +315,9 @@ try {
 
     if (-not $winget) {
         Write-WorkerLog 'winget.exe was not found in SYSTEM context.'
-        Invoke-UpdateDockStoreOfficePass -Install:$installApps
+        Write-UpdateDockCheckPhase -Phase 'apps' -Text 'Checking apps…'
+        Invoke-CheckedStoreOffice
+        Invoke-CheckedWindowsAndDrivers
         $extraQueue = @(Merge-UpdateDockStoreOfficeQueue -Queue @())
         $quiet = New-UpdateDockState -OverallStatus $(if ($extraQueue.Count -gt 0) { 'updating' } else { 'up_to_date' }) `
             -WingetPath $null -PolicySnapshot $config.policy -Queue $extraQueue -History $history -LastCheckAt $now
@@ -258,7 +327,8 @@ try {
 
     Write-WorkerLog "Using winget: $winget"
 
-    $checking = New-UpdateDockState -OverallStatus 'checking' -WingetPath $winget -PolicySnapshot $config.policy -History $history -LastCheckAt $now -Waiting $prevWaiting
+    Write-UpdateDockCheckPhase -Phase 'apps' -Text 'Checking apps…'
+    $checking = New-UpdateDockState -OverallStatus 'checking' -WingetPath $winget -PolicySnapshot $config.policy -History $history -LastCheckAt $now -Waiting $prevWaiting -CheckPhase 'apps' -CheckStatusText 'Checking apps…'
     Write-UpdateDockAtomicJson -Path $paths.State -Object $checking
 
     $upgrades = @()
@@ -269,7 +339,8 @@ try {
         }
     } catch {
         Write-WorkerLog "Failed to query winget upgrade: $($_.Exception.Message)"
-        Invoke-UpdateDockStoreOfficePass -Install:$installApps
+        Invoke-CheckedStoreOffice
+        Invoke-CheckedWindowsAndDrivers
         $extraQueue = @(Merge-UpdateDockStoreOfficeQueue -Queue @())
         $quiet = New-UpdateDockState -OverallStatus $(if ($extraQueue.Count -gt 0) { 'updating' } else { 'up_to_date' }) `
             -WingetPath $winget -PolicySnapshot $config.policy -Queue $extraQueue -History $history -LastCheckAt $now
@@ -390,7 +461,8 @@ try {
         force       = [bool]$forceCheck
     })
 
-    Invoke-UpdateDockStoreOfficePass -Install:$false
+    Invoke-CheckedStoreOffice
+    Invoke-CheckedWindowsAndDrivers
     $queue = @(Merge-UpdateDockStoreOfficeQueue -Queue $queue)
     $queue = @(Merge-UpdateDockUserScopeState -Queue $queue -Root $paths.Root)
 

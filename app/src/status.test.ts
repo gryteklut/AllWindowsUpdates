@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { copy, t } from "./i18n";
 import { scenarioState, MockUnifiedEngine } from "./mock/engine";
 import {
+  checkedSourcesLine,
   containsBannedUiCopy,
   isResting,
   publicAsset,
@@ -18,6 +19,9 @@ describe("i18n", () => {
   it("uses everyday English with no jargon", () => {
     expect(t("upToDate")).toBe("Up to date");
     expect(copy.restartTonight).toBe("Restart tonight");
+    expect(copy.checkingForUpdates).toBe("Checking for updates…");
+    expect(copy.checkingApps).toBe("Checking apps…");
+    expect(copy.noNewUpdates).toBe("No new updates");
     expect(copy.deferredOneDay).toBe("Deferred 1 day");
     expect(containsBannedUiCopy(Object.values(copy).join(" "))).toBe(false);
     expect(Object.values(copy).join(" ")).not.toMatch(/\btoday\b/i);
@@ -73,6 +77,25 @@ describe("status", () => {
     expect(visibleQueue(state.queue)).toHaveLength(0);
     expect(visibleDeviceQueue(state.device)).toHaveLength(0);
     expect(isResting(state)).toBe(true);
+  });
+
+  it("builds a short checked-sources line and omits disabled sources", () => {
+    const state = scenarioState("uptodate");
+    expect(checkedSourcesLine(state, state.settings)).toBe("No new updates · Apps, Store, Windows, Drivers");
+    expect(
+      checkedSourcesLine(state, {
+        ...state.settings,
+        includeStoreOffice: "Off",
+        driversFirmware: "Off",
+      }),
+    ).toBe("No new updates · Apps, Windows");
+    expect(
+      checkedSourcesLine(
+        { ...state, device: { ...state.device, vendor: "none" } },
+        state.settings,
+      ),
+    ).toBe("No new updates · Apps, Store, Windows");
+    expect(containsBannedUiCopy(checkedSourcesLine(state, state.settings))).toBe(false);
   });
 
   it("keeps successful history off the resting flyout copy", () => {

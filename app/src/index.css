@@ -44,6 +44,16 @@ html, body, #root {
   line-height: 1.35;
 }
 
+html.native-flyout,
+html.native-flyout body,
+html.native-flyout #root {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 button { font: inherit; font-weight: 400; }
 
 :focus { outline: none; }
@@ -59,7 +69,12 @@ button { font: inherit; font-weight: 400; }
   color: var(--text);
 }
 
-.native-shell { min-height: 100vh; background: transparent; }
+.native-shell {
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
 html.native-flyout,
 html.native-flyout body,
 html.native-flyout #root { background: transparent; }
@@ -214,7 +229,18 @@ html:not(.dark) .flyout-specular {
 
 .native-shell .flyout {
   width: 100%;
+  max-block-size: 520px;
   border-radius: 8px;
+  overflow: hidden;
+}
+
+html.native-flyout .flyout.overflowing .flyout-body,
+html.native-flyout .flyout.overflowing .settings-pane {
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-block-size: 460px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text) 28%, transparent) transparent;
 }
 
 .flyout.calm { min-block-size: 48px; }
@@ -232,12 +258,36 @@ html:not(.dark) .flyout-specular {
   padding: 8px 12px;
 }
 
+.flyout.summary .flyout-header {
+  min-block-size: 48px;
+  align-items: center;
+}
+
 .header-phrase {
   flex: 1;
   min-width: 0;
   font-size: 13px;
   font-weight: 500;
   letter-spacing: -0.01em;
+}
+
+.flyout.summary .header-phrase {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.check-summary {
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .icon-btn, .text-btn, .chip, .choice, .restart-btn, .tray-btn {
@@ -315,7 +365,7 @@ html:not(.dark) .flyout-specular {
 }
 .check-draw path {
   stroke-dasharray: 18;
-  stroke-dashoffset: 18;
+  stroke-dashoffset: 0;
   animation: check-draw 0.38s ease-out forwards;
 }
 

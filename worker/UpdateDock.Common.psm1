@@ -360,7 +360,81 @@ function Get-UpdateDockConfig {
     if ($cfg.settings.driversFirmware -eq 'Off') {
         $cfg.settings | Add-Member -NotePropertyName updateDrivers -NotePropertyValue $false -Force
     }
+    $cfg = Merge-UpdateDockUserSettings -Config $cfg -Root $Root
     return $cfg
+}
+
+function Get-UpdateDockUserSettingsPath {
+    [CmdletBinding()]
+    param([string]$Root)
+    $p = Get-UpdateDockPaths -Root $Root
+    return (Join-Path $p.Signals 'user-settings.json')
+}
+
+function Merge-UpdateDockUserSettings {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Config,
+        [string]$Root,
+        $Settings
+    )
+    if (-not $Settings) {
+        $path = Get-UpdateDockUserSettingsPath -Root $Root
+        if (Test-Path -LiteralPath $path) {
+            try { $Settings = Read-UpdateDockJson -Path $path } catch { $Settings = $null }
+        }
+    }
+    if (-not $Settings) { return $Config }
+    if ($Settings.PSObject.Properties['settings'] -and $Settings.settings) { $Settings = $Settings.settings }
+    if (-not $Config.settings) {
+        $Config | Add-Member -NotePropertyName settings -NotePropertyValue ([pscustomobject]@{}) -Force
+    }
+    foreach ($prop in @($Settings.PSObject.Properties)) {
+        if ($null -eq $prop.Value) { continue }
+        $Config.settings | Add-Member -NotePropertyName $prop.Name -NotePropertyValue $prop.Value -Force
+    }
+    if ($Config.settings.includeStoreOffice -eq 'Off') {
+        $Config.settings | Add-Member -NotePropertyName updateStore -NotePropertyValue $false -Force
+        $Config.settings | Add-Member -NotePropertyName updateOffice -NotePropertyValue $false -Force
+    }
+    if ($Config.settings.driversFirmware -eq 'Off') {
+        $Config.settings | Add-Member -NotePropertyName updateDrivers -NotePropertyValue $false -Force
+    }
+    if (-not $Config.schedule) {
+        $Config | Add-Member -NotePropertyName schedule -NotePropertyValue ([pscustomobject]@{}) -Force
+    }
+    $freq = [string]$Config.settings.checkFrequency
+    if ($freq -eq 'Weekly' -or $freq -eq 'Manual') {
+        $Config.schedule | Add-Member -NotePropertyName intervalHours -NotePropertyValue 168 -Force
+    } elseif ($freq -eq 'Daily') {
+        $Config.schedule | Add-Member -NotePropertyName intervalHours -NotePropertyValue 24 -Force
+    }
+    $quiet = [string]$Config.settings.quietHours
+    if (-not $Config.schedule.quietHours) {
+        $Config.schedule | Add-Member -NotePropertyName quietHours -NotePropertyValue ([pscustomobject]@{ enabled = $true; start = '08:00'; end = '18:00' }) -Force
+    }
+    if ($quiet -eq '07:00-22:00') {
+        $Config.schedule.quietHours.enabled = $true
+        $Config.schedule.quietHours.start = '07:00'
+        $Config.schedule.quietHours.end = '22:00'
+    } elseif ($quiet -eq 'AlwaysAsk') {
+        $Config.schedule.quietHours.enabled = $false
+    } elseif ($quiet -eq '08:00-18:00') {
+        $Config.schedule.quietHours.enabled = $true
+        $Config.schedule.quietHours.start = '08:00'
+        $Config.schedule.quietHours.end = '18:00'
+    }
+    return $Config
+}
+
+function Save-UpdateDockMergedConfig {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Config,
+        [string]$Root
+    )
+    $p = Get-UpdateDockPaths -Root $Root
+    Write-UpdateDockAtomicJson -Path $p.Config -Object $Config
 }
 
 function Test-UpdateDockPackageAllowed {
@@ -483,7 +557,9 @@ function New-UpdateDockState {
         [array]$Waiting = @(),
         [array]$History = @(),
         [string]$LastCheckAt,
-        [string]$LastSuccessAt
+        [string]$LastSuccessAt,
+        [string]$CheckPhase,
+        [string]$CheckStatusText
     )
     $now = [datetime]::UtcNow.ToString('o')
     $q = @($Queue)
@@ -498,6 +574,8 @@ function New-UpdateDockState {
         lastSuccessAt  = $LastSuccessAt
         wingetPath     = $WingetPath
         policySnapshot = $PolicySnapshot
+        checkPhase     = $(if ($CheckPhase) { $CheckPhase } else { $null })
+        checkStatusText = $(if ($CheckStatusText) { $CheckStatusText } else { $null })
         queue          = $q
         waiting        = $w
         history        = $h
@@ -509,6 +587,22 @@ function New-UpdateDockState {
             failed   = @($h | Where-Object { $_.result -eq 'failed' }).Count
         }
     }
+}
+
+function Set-UpdateDockCheckStatus {
+    [CmdletBinding()]
+    param(
+        [string]$Root,
+        [Parameter(Mandatory)][string]$Phase,
+        [Parameter(Mandatory)][string]$Text,
+        [string]$WingetPath,
+        $PolicySnapshot,
+        [array]$History = @(),
+        [array]$Waiting = @()
+    )
+    $p = Get-UpdateDockPaths -Root $Root
+    $state = New-UpdateDockState -OverallStatus 'checking' -WingetPath $WingetPath -PolicySnapshot $PolicySnapshot -History $History -Waiting $Waiting -CheckPhase $Phase -CheckStatusText $Text
+    Write-UpdateDockAtomicJson -Path $p.State -Object $state
 }
 
 function Write-UpdateDockLog {
@@ -744,6 +838,9 @@ Export-ModuleMember -Function @(
     'Write-UpdateDockAtomicJson',
     'Get-UpdateDockDefaultConfig',
     'Get-UpdateDockConfig',
+    'Get-UpdateDockUserSettingsPath',
+    'Merge-UpdateDockUserSettings',
+    'Save-UpdateDockMergedConfig',
     'Test-UpdateDockPackageAllowed',
     'Get-UpdateDockProcessNames',
     'Test-UpdateDockAppRunning',
@@ -752,6 +849,7 @@ Export-ModuleMember -Function @(
     'Get-UpdateDockUserFacingStatus',
     'Test-UpdateDockWauPresent',
     'New-UpdateDockState',
+    'Set-UpdateDockCheckStatus',
     'Write-UpdateDockLog',
     'ConvertFrom-UpdateDockWingetTable',
     'Get-UpdateDockAvailableUpgrades',

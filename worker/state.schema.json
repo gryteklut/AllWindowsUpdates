@@ -26,6 +26,11 @@
     "lastCheckAt": { "type": ["string", "null"], "format": "date-time" },
     "lastSuccessAt": { "type": ["string", "null"], "format": "date-time" },
     "wingetPath": { "type": ["string", "null"] },
+    "checkPhase": {
+      "type": ["string", "null"],
+      "enum": ["starting", "apps", "store", "office", "windows", "drivers", null]
+    },
+    "checkStatusText": { "type": ["string", "null"] },
     "policySnapshot": {
       "type": "object",
       "additionalProperties": true

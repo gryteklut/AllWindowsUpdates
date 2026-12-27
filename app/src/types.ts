@@ -157,6 +157,8 @@ export interface UpdateState {
   machine?: string;
   engine?: EngineId;
   overallStatus: OverallStatus;
+  checkPhase?: "starting" | "apps" | "store" | "office" | "windows" | "drivers" | null;
+  checkStatusText?: string | null;
   lastCheckAt: string | null;
   lastSuccessAt: string | null;
   wingetPath: string | null;

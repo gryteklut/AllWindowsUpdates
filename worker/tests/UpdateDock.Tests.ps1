@@ -158,6 +158,43 @@ Describe 'Store catalog source' {
     }
 }
 
+Describe 'Check status text' {
+    It 'writes a live checking phrase into state.json' {
+        $root = Join-Path $script:TempRoot 'check-status'
+        $paths = Initialize-UpdateDockDirectories -Root $root
+        Set-UpdateDockCheckStatus -Root $paths.Root -Phase 'apps' -Text 'Checking apps…'
+        $state = Read-UpdateDockJson -Path $paths.State
+        $state.overallStatus | Should -Be 'checking'
+        $state.checkPhase | Should -Be 'apps'
+        $state.checkStatusText | Should -Be 'Checking apps…'
+    }
+}
+
+Describe 'User settings persistence' {
+    It 'merges signals/user-settings.json on top of config.json' {
+        $root = Join-Path $script:TempRoot 'user-settings'
+        $paths = Initialize-UpdateDockDirectories -Root $root
+        $cfg = Get-UpdateDockDefaultConfig
+        $cfg.settings.restartMode = 'Tonight'
+        Write-UpdateDockAtomicJson -Path $paths.Config -Object $cfg
+        $saved = [pscustomobject]@{
+            restartMode = 'AskMe'
+            appsSchedule = 'Manual'
+            checkFrequency = 'Weekly'
+            quietHours = '07:00-22:00'
+            deferUpdates = '1day'
+        }
+        Write-UpdateDockAtomicJson -Path (Join-Path $paths.Signals 'user-settings.json') -Object $saved
+        $loaded = Get-UpdateDockConfig -Root $paths.Root
+        $loaded.settings.restartMode | Should -Be 'AskMe'
+        $loaded.settings.appsSchedule | Should -Be 'Manual'
+        $loaded.settings.checkFrequency | Should -Be 'Weekly'
+        $loaded.schedule.intervalHours | Should -Be 168
+        $loaded.schedule.quietHours.start | Should -Be '07:00'
+        $loaded.settings.deferUpdates | Should -Be '1day'
+    }
+}
+
 Describe 'killRunningApps is forced off' {
     It 'never honours a tampered kill flag' {
         $paths = Initialize-UpdateDockDirectories -Root $script:TempRoot
