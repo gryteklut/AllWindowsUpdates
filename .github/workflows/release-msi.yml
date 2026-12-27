@@ -1,0 +1,156 @@
+name: Build & Publish MSI Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_smoke_test:
+        description: Run live Windows MSI and worker smoke test before publishing
+        default: true
+        type: boolean
+
+jobs:
+  build-msi:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Build Tauri Windows MSI
+        working-directory: app
+        run: npm run tauri build -- --bundles msi
+        env:
+          CI: true
+
+      - name: Upload MSI
+        uses: actions/upload-artifact@v4
+        with:
+          name: updatedock-msi
+          path: app/src-tauri/target/release/bundle/msi/*.msi
+
+      - name: Live MSI and worker smoke test
+        if: inputs.run_smoke_test == true
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem -Path 'app/src-tauri/target/release/bundle/msi/*.msi' | Select-Object -First 1
+          if (-not $msi) { throw 'Built MSI was not found.' }
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+          if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw 'Live MSI smoke test must run as Administrator on windows-latest.'
+          }
+          & "$pwd/worker/Test-LiveMsiSmoke.ps1" -MsiPath $msi.FullName -LogDir $pwd
+
+      - name: Upload MSI smoke logs
+        if: failure() && inputs.run_smoke_test == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: msi-smoke-logs
+          if-no-files-found: ignore
+          path: |
+            msi-install.log
+            msi-reinstall.log
+            msi-uninstall.log
+            worker-live.log
+            worker-live.err.log
+            programdata-logs/
+
+  publish-latest:
+    needs: build-msi
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-latest-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download MSI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: updatedock-msi
+          path: dist
+
+      - name: Prepare UpdateDock.msi and SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          mapfile -t msis < <(find dist -type f -name '*.msi' | sort)
+          if [ "${#msis[@]}" -ne 1 ]; then
+            echo "Expected a single MSI in the updatedock-msi artifact, found ${#msis[@]}."
+            find dist -type f -print
+            exit 1
+          fi
+          mv "${msis[0]}" UpdateDock.msi
+          sha256sum UpdateDock.msi > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Verify origin/main has not moved past this commit
+        id: main_guard
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          main_sha="$(git rev-parse origin/main)"
+          if [ "$main_sha" = "$GITHUB_SHA" ]; then
+            echo "origin/main is still $GITHUB_SHA."
+            exit 0
+          fi
+          if git merge-base --is-ancestor "$GITHUB_SHA" "$main_sha"; then
+            echo "origin/main moved from $GITHUB_SHA to $main_sha; skipping publish so a newer green build can take latest."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "GITHUB_SHA $GITHUB_SHA is not on origin/main ($main_sha)."
+          exit 1
+
+      - name: Publish rolling latest release
+        if: steps.main_guard.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          short_sha="${GITHUB_SHA:0:7}"
+          sha256="$(awk '{print $1}' SHA256SUMS.txt)"
+          notes="$(printf '%s\n' \
+            "Green build of \`main\` at \`${short_sha}\`." \
+            "" \
+            "SHA-256: \`${sha256}\`" \
+            "" \
+            "Install from elevated PowerShell:" \
+            "" \
+            '```powershell' \
+            "irm https://raw.githubusercontent.com/gryteklut/AllWindowsUpdates/main/install.ps1 | iex" \
+            '```')"
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest UpdateDock.msi SHA256SUMS.txt --clobber
+            gh release edit latest --title "Latest build" --notes "$notes" --draft=false --prerelease=false --latest
+          else
+            gh release create latest UpdateDock.msi SHA256SUMS.txt \
+              --title "Latest build" \
+              --notes "$notes" \
+              --draft=false \
+              --prerelease=false \
+              --latest \
+              --target "$GITHUB_SHA"
+          fi
+
+          git tag -f latest "$GITHUB_SHA"
+          git push origin "refs/tags/latest" --force
