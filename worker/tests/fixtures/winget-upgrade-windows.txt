@@ -1,0 +1,14 @@
+   -    \                                                                                                                         Name                                             Id                             Version        Available      Source
+--------------------------------------------------------------------------------------------------------------------
+RipGrep MSVC                                     BurntSushi.ripgrep.MSVC        14.1.0         16.0.0         winget
+Git                                              Git.Git                        2.56.1         2.56.1.2       winget
+CMake                                            Kitware.CMake                  3.28.3         4.5.2          winget
+GitHub CLI                                       GitHub.cli                     2.103.0        2.108.0        winget
+TightVNC                                         GlavSoft.TightVNC              2.8.88.0       2.8.91         winget
+Go Programming Language amd64 go1.27.4           GoLang.Go                      1.27.4         1.27.5         winget
+Eclipse Temurin JDK with Hotspot 21.0.13+9 (x64) EclipseAdoptium.Temurin.21.JDK 21.0.13.9      21.0.13.102    winget
+Python Launcher                                  Python.Launcher                3.12.10        3.15.3         winget
+App Installer                                    Microsoft.AppInstaller         1.26.510.0     1.29.380       winget
+Microsoft.UI.Xaml.2.8                            Microsoft.UI.Xaml.2.8          8.2310.30001.0 8.2501.31001.0 winget
+Microsoft Visual C++ 2015 UWP Runtime Package    Microsoft.VCLibs.14            14.0.27810.0   14.0.33519.0   winget
+11 upgrades available.

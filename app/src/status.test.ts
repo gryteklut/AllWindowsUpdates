@@ -5,6 +5,7 @@ import {
   checkedSourcesLine,
   containsBannedUiCopy,
   isResting,
+  isActiveWork,
   liveCheckStatusText,
   shouldDisplayCheckStatus,
   publicAsset,
@@ -116,6 +117,31 @@ describe("status", () => {
     expect(shouldDisplayCheckStatus(state)).toBe(true);
     expect(liveCheckStatusText(state)).toBe("Checking Store...");
     expect(isResting(state)).toBe(false);
+  });
+
+  it("never treats an active empty queue as up to date", () => {
+    const updating = {
+      ...scenarioState("uptodate"),
+      overallStatus: "updating" as const,
+      checkStatusText: null,
+      queue: [],
+    };
+    expect(isActiveWork(updating)).toBe(true);
+    expect(userFacingStatus(updating)).toBe("updating");
+    expect(shouldDisplayCheckStatus(updating)).toBe(true);
+    expect(liveCheckStatusText(updating)).toBe("Updating…");
+    expect(isResting(updating)).toBe(false);
+
+    const checking = {
+      ...scenarioState("uptodate"),
+      overallStatus: "checking" as const,
+      checkStatusText: "",
+      queue: [],
+    };
+    expect(shouldDisplayCheckStatus(checking)).toBe(true);
+    expect(liveCheckStatusText(checking)).toBe("Checking for updates…");
+    expect(isResting(checking)).toBe(false);
+    expect(userFacingStatus(checking)).toBe("updating");
   });
 });
 

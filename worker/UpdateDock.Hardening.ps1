@@ -126,13 +126,44 @@ function Test-UpdateDockWingetSourceError {
         $ExitCode
     )
     $code = ConvertTo-UpdateDockSignedExitCode -ExitCode $ExitCode
+    # Access denied is a scope/permission failure, not a stale source.
+    if ($code -eq -2147024891) { return $false }
     # 0x8A15000F source open failed, 0x8A150010 source agreement, 0x8A15003A source not found-ish
     if ($code -in @(-1978335217, -1978335216, -1978335174)) { return $true }
     $blob = [string]$Text
     if ([string]::IsNullOrWhiteSpace($blob)) { return $false }
+    if ($blob -match '(?i)0x80070005|access is denied') { return $false }
     if ($blob -match '(?i)failed when searching source|failed to open (the )?source|source data is (invalid|corrupt)|0x8a15000f|0x8a150010|please update the source|reset the source|sources? (are|is) stale') {
         return $true
     }
+    return $false
+}
+
+function Test-UpdateDockWingetUnsupportedArgument {
+    [CmdletBinding()]
+    param(
+        [string]$Text,
+        $ExitCode
+    )
+    $blob = [string]$Text
+    if ($blob -match '(?i)argument name was not recognized|unknown option|unrecognized command|invalid option') {
+        return $true
+    }
+    $code = ConvertTo-UpdateDockSignedExitCode -ExitCode $ExitCode
+    if ($code -eq -1978335230 -and $blob -match '(?i)--output|--include-unknown') { return $true }
+    return $false
+}
+
+function Test-UpdateDockWingetScopeDenied {
+    [CmdletBinding()]
+    param(
+        [string]$Text,
+        $ExitCode
+    )
+    $code = ConvertTo-UpdateDockSignedExitCode -ExitCode $ExitCode
+    if ($code -eq -2147024891) { return $true }
+    $blob = [string]$Text
+    if ($blob -match '(?i)0x80070005|access is denied') { return $true }
     return $false
 }
 
@@ -311,6 +342,22 @@ function Test-UpdateDockWingetNoiseLine {
     return $false
 }
 
+function ConvertTo-UpdateDockWingetText {
+    <#
+    .SYNOPSIS
+        Turn redirected winget console output into parseable lines.
+        Windows winget writes spinner frames with CR on the same line as the table header.
+    #>
+    [CmdletBinding()]
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    $normalized = $Text -replace "`0", '' -replace "`b", ''
+    $normalized = $normalized -replace "`r`n", "`n"
+    $normalized = $normalized -replace "`r", "`n"
+    $normalized = $normalized -replace [char]0x1B + '\[[0-9;?]*[A-Za-z]', ''
+    return $normalized
+}
+
 function ConvertFrom-UpdateDockWingetTable {
     <#
     .SYNOPSIS
@@ -321,10 +368,10 @@ function ConvertFrom-UpdateDockWingetTable {
     $results = @()
     if ([string]::IsNullOrWhiteSpace($Text)) { return $results }
 
-    $rawLines = $Text -split "`r?`n"
+    $rawLines = (ConvertTo-UpdateDockWingetText -Text $Text) -split "`n"
     $lines = @()
     foreach ($raw in $rawLines) {
-        $clean = ([string]$raw) -replace "`b", '' -replace "`0", ''
+        $clean = ([string]$raw).TrimEnd()
         $lines += $clean
     }
 
@@ -417,7 +464,16 @@ function ConvertFrom-UpdateDockWingetJson {
     param([string]$Text)
     $items = @()
     if ([string]::IsNullOrWhiteSpace($Text)) { return $items }
-    $trim = $Text.Trim()
+    $trim = (ConvertTo-UpdateDockWingetText -Text $Text).Trim()
+    if ($trim -notmatch '^[\{\[]') {
+        $jsonStart = $trim.IndexOf('{')
+        $arrayStart = $trim.IndexOf('[')
+        $start = -1
+        if ($jsonStart -ge 0) { $start = $jsonStart }
+        if ($arrayStart -ge 0 -and ($start -lt 0 -or $arrayStart -lt $start)) { $start = $arrayStart }
+        if ($start -lt 0) { return $items }
+        $trim = $trim.Substring($start).Trim()
+    }
     if ($trim -notmatch '^[\{\[]') { return $items }
     try {
         $parsed = $trim | ConvertFrom-Json
@@ -557,24 +613,28 @@ function Get-UpdateDockAvailableUpgrades {
     if ($Source) { $jsonArgs += @('--source', $Source) }
     if ($Scope) { $jsonArgs += @('--scope', $Scope) }
     $jsonRun = Invoke-UpdateDockProcess -FilePath $WingetPath -ArgumentList $jsonArgs -TimeoutSec 180
-    if ($jsonRun.Output -match '(?i)unknown|unrecognized|invalid' -and $jsonRun.ExitCode -ne 0) {
+    $jsonUnsupported = Test-UpdateDockWingetUnsupportedArgument -Text $jsonRun.Output -ExitCode $jsonRun.ExitCode
+    if (-not $jsonUnsupported -and $jsonRun.Output -match '(?i)unknown|unrecognized|invalid' -and $jsonRun.ExitCode -ne 0) {
         $jsonArgs = @('upgrade', '--output', 'json', '--accept-source-agreements', '--disable-interactivity')
         if ($Source) { $jsonArgs += @('--source', $Source) }
         if ($Scope) { $jsonArgs += @('--scope', $Scope) }
         $jsonRun = Invoke-UpdateDockProcess -FilePath $WingetPath -ArgumentList $jsonArgs -TimeoutSec 180
+        $jsonUnsupported = Test-UpdateDockWingetUnsupportedArgument -Text $jsonRun.Output -ExitCode $jsonRun.ExitCode
     }
-    if ((Test-UpdateDockWingetSourceError -Text $jsonRun.Output -ExitCode $jsonRun.ExitCode)) {
+    if (-not $jsonUnsupported -and (Test-UpdateDockWingetSourceError -Text $jsonRun.Output -ExitCode $jsonRun.ExitCode)) {
         $null = Update-UpdateDockWingetSources -WingetPath $WingetPath
         $jsonRun = Invoke-UpdateDockProcess -FilePath $WingetPath -ArgumentList $jsonArgs -TimeoutSec 180
     }
-    $jsonItems = @(ConvertFrom-UpdateDockWingetJson -Text $jsonRun.Output)
-    if ($jsonItems.Count -gt 0) { return $jsonItems }
+    if (-not $jsonUnsupported) {
+        $jsonItems = @(ConvertFrom-UpdateDockWingetJson -Text $jsonRun.Output)
+        if ($jsonItems.Count -gt 0) { return $jsonItems }
+    }
 
     $tableArgs = @('upgrade', '--include-unknown', '--accept-source-agreements', '--disable-interactivity')
     if ($Source) { $tableArgs += @('--source', $Source) }
     if ($Scope) { $tableArgs += @('--scope', $Scope) }
     $tableRun = Invoke-UpdateDockProcess -FilePath $WingetPath -ArgumentList $tableArgs -TimeoutSec 180
-    if ($tableRun.Output -match '(?i)unknown|unrecognized|invalid' -and $tableRun.ExitCode -ne 0) {
+    if ((Test-UpdateDockWingetUnsupportedArgument -Text $tableRun.Output -ExitCode $tableRun.ExitCode) -or ($tableRun.Output -match '(?i)unknown|unrecognized|invalid' -and $tableRun.ExitCode -ne 0)) {
         $tableArgs = @('upgrade', '--accept-source-agreements', '--disable-interactivity')
         if ($Source) { $tableArgs += @('--source', $Source) }
         if ($Scope) { $tableArgs += @('--scope', $Scope) }
@@ -584,7 +644,37 @@ function Get-UpdateDockAvailableUpgrades {
         $null = Update-UpdateDockWingetSources -WingetPath $WingetPath
         $tableRun = Invoke-UpdateDockProcess -FilePath $WingetPath -ArgumentList $tableArgs -TimeoutSec 180
     }
-    return @(ConvertFrom-UpdateDockWingetTable -Text $tableRun.Output)
+    $tableItems = @(ConvertFrom-UpdateDockWingetTable -Text $tableRun.Output)
+    if ($tableItems.Count -gt 0) { return $tableItems }
+
+    if ($Scope -and ((Test-UpdateDockWingetScopeDenied -Text $tableRun.Output -ExitCode $tableRun.ExitCode) -or $tableRun.ExitCode -ne 0)) {
+        $fallbackArgs = @('upgrade', '--include-unknown', '--accept-source-agreements', '--disable-interactivity')
+        if ($Source) { $fallbackArgs += @('--source', $Source) }
+        $fallbackRun = Invoke-UpdateDockProcess -FilePath $WingetPath -ArgumentList $fallbackArgs -TimeoutSec 180
+        $fallbackItems = @(ConvertFrom-UpdateDockWingetTable -Text $fallbackRun.Output)
+        if ($fallbackItems.Count -gt 0) { return $fallbackItems }
+        $listArgs = @('list', '--upgrade-available', '--accept-source-agreements', '--disable-interactivity')
+        if ($Source) { $listArgs += @('--source', $Source) }
+        $listRun = Invoke-UpdateDockProcess -FilePath $WingetPath -ArgumentList $listArgs -TimeoutSec 180
+        return @(ConvertFrom-UpdateDockWingetTable -Text $listRun.Output)
+    }
+
+    if ($tableItems.Count -eq 0) {
+        $listArgs = @('list', '--upgrade-available', '--include-unknown', '--accept-source-agreements', '--disable-interactivity')
+        if ($Source) { $listArgs += @('--source', $Source) }
+        if ($Scope) { $listArgs += @('--scope', $Scope) }
+        $listRun = Invoke-UpdateDockProcess -FilePath $WingetPath -ArgumentList $listArgs -TimeoutSec 180
+        if ((Test-UpdateDockWingetUnsupportedArgument -Text $listRun.Output -ExitCode $listRun.ExitCode)) {
+            $listArgs = @('list', '--upgrade-available', '--accept-source-agreements', '--disable-interactivity')
+            if ($Source) { $listArgs += @('--source', $Source) }
+            if ($Scope) { $listArgs += @('--scope', $Scope) }
+            $listRun = Invoke-UpdateDockProcess -FilePath $WingetPath -ArgumentList $listArgs -TimeoutSec 180
+        }
+        $listItems = @(ConvertFrom-UpdateDockWingetTable -Text $listRun.Output)
+        if ($listItems.Count -gt 0) { return $listItems }
+    }
+
+    return @($tableItems)
 }
 
 function Invoke-UpdateDockRetryableAction {

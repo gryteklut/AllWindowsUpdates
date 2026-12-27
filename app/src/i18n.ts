@@ -33,6 +33,8 @@ export const copy = {
   checkingOffice: "Checking Office…",
   checkingWindows: "Checking Windows updates…",
   checkingDrivers: "Checking drivers…",
+  updating: "Updating…",
+  updatingApps: "Updating apps…",
   noNewUpdates: "No new updates",
   store: "Store",
   office: "Office",

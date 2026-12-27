@@ -97,12 +97,51 @@ fn safe_package_id(package_id: &str) -> Result<String, String> {
     Ok(package_id.to_string())
 }
 
-fn overall_status(state: &Value) -> String {
+fn queue_is_busy(state: &Value) -> bool {
     state
+        .get("queue")
+        .and_then(|v| v.as_array())
+        .map(|queue| {
+            queue.iter().any(|item| {
+                matches!(
+                    item.get("status").and_then(|v| v.as_str()),
+                    Some("queued" | "downloading" | "installing" | "completed")
+                )
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn overall_status(state: &Value) -> String {
+    let raw = state
         .get("overallStatus")
         .and_then(|v| v.as_str())
-        .unwrap_or("up_to_date")
-        .to_string()
+        .unwrap_or("up_to_date");
+    let check_text = state
+        .get("checkStatusText")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let windows_busy = state
+        .get("windows")
+        .map(windows::user_facing_windows_status)
+        .map(|status| status == "updating")
+        .unwrap_or(false);
+    let device_busy = state
+        .get("device")
+        .map(windows::device_is_busy)
+        .unwrap_or(false);
+    if queue_is_busy(state)
+        || windows_busy
+        || device_busy
+        || raw == "checking"
+        || raw == "updating"
+        || check_text.is_some()
+    {
+        "updating".into()
+    } else {
+        "up_to_date".into()
+    }
 }
 
 fn tray_icon_bytes(status: &str) -> &'static [u8] {
@@ -165,6 +204,7 @@ fn current_state() -> Result<Value, String> {
                 "generatedAt": chrono::Utc::now().to_rfc3339(),
                 "engine": wau::engine_name(),
                 "overallStatus": "checking",
+                "checkStatusText": "Checking for updates...",
                 "lastCheckAt": null,
                 "lastSuccessAt": null,
                 "wingetPath": null,
@@ -699,5 +739,27 @@ mod tests {
         assert!(tray_tooltip("error").contains("up to date"));
         assert!(tray_tooltip("waiting").contains("up to date"));
         assert!(tray_tooltip("updating").contains("updating"));
+        assert!(tray_tooltip("checking").contains("updating"));
+    }
+
+    #[test]
+    fn tray_follows_active_status_even_when_queue_is_empty() {
+        let checking = serde_json::json!({
+            "overallStatus": "checking",
+            "queue": []
+        });
+        assert_eq!(overall_status(&checking), "updating");
+
+        let updating = serde_json::json!({
+            "overallStatus": "updating",
+            "queue": []
+        });
+        assert_eq!(overall_status(&updating), "updating");
+
+        let idle = serde_json::json!({
+            "overallStatus": "up_to_date",
+            "queue": []
+        });
+        assert_eq!(overall_status(&idle), "up_to_date");
     }
 }
