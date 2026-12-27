@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>UpdateDock</title>
     <link rel="icon" href="%BASE_URL%tela/emblem-default.svg" />
+    <script>
+      (function () {
+        var native =
+          "__TAURI_INTERNALS__" in window ||
+          "__TAURI__" in window ||
+          location.hostname === "tauri.localhost" ||
+          location.protocol === "tauri:";
+        if (native) document.documentElement.classList.add("native-flyout");
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

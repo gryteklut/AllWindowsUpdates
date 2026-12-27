@@ -502,14 +502,9 @@ fn apply_window_glass(window: &WebviewWindow) {
             .theme()
             .map(|theme| theme == tauri::Theme::Dark)
             .unwrap_or(true);
-        let acrylic = if dark {
-            (23, 23, 23, 158)
-        } else {
-            (255, 255, 255, 158)
-        };
-        let _ = window_vibrancy::apply_mica(window, None)
-            .or_else(|_| window_vibrancy::apply_acrylic(window, Some(acrylic)));
+        // Leave the HWND clear so only the rounded CSS card is visible.
         apply_windows_chrome(window, dark);
+        let _ = window.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
     }
 }
 
