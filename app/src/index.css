@@ -52,6 +52,7 @@ html.native-flyout #root {
   min-height: 0;
   overflow: hidden;
   overscroll-behavior: none;
+  background: transparent;
 }
 
 button { font: inherit; font-weight: 400; }
@@ -70,14 +71,12 @@ button { font: inherit; font-weight: 400; }
 }
 
 .native-shell {
+  width: 100%;
   min-height: 0;
   height: 100%;
   overflow: hidden;
   background: transparent;
 }
-html.native-flyout,
-html.native-flyout body,
-html.native-flyout #root { background: transparent; }
 
 .preview-desktop {
   min-height: 100vh;
@@ -232,6 +231,7 @@ html:not(.dark) .flyout-specular {
   max-block-size: 520px;
   border-radius: 8px;
   overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--highlight);
 }
 
 html.native-flyout .flyout.overflowing .flyout-body,
