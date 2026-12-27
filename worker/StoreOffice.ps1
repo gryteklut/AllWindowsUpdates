@@ -7,7 +7,9 @@
 [CmdletBinding()]
 param(
     [string]$Root,
-    [switch]$Install
+    [switch]$Install,
+    [switch]$StoreOnly,
+    [switch]$OfficeOnly
 )
 
 Set-StrictMode -Version Latest
@@ -97,8 +99,20 @@ try {
         $storeOn = $false
         $officeOn = $false
     }
+    if ($StoreOnly) { $officeOn = $false }
+    if ($OfficeOnly) { $storeOn = $false }
 
     $queue = @()
+    if (($StoreOnly -or $OfficeOnly) -and (Test-Path -LiteralPath $statePath)) {
+        try {
+            $previous = Read-UpdateDockJson -Path $statePath
+            foreach ($item in @($previous.queue)) {
+                if (-not $item) { continue }
+                if ($StoreOnly -and [string]$item.source -eq 'office') { $queue += $item }
+                if ($OfficeOnly -and [string]$item.source -eq 'store') { $queue += $item }
+            }
+        } catch {}
+    }
     $winget = Find-UpdateDockWinget
     $batterySkip = 20
     if ($config.policy -and $null -ne $config.policy.batterySkipBelow) { $batterySkip = [int]$config.policy.batterySkipBelow }
@@ -161,6 +175,8 @@ try {
 
     for ($i = 0; $i -lt $queue.Count; $i++) {
         $item = $queue[$i]
+        if ($StoreOnly -and [string]$item.source -ne 'store') { continue }
+        if ($OfficeOnly -and [string]$item.source -ne 'office') { continue }
         $queue[$i].status = 'installing'
         $queue[$i].phase = 'installing'
         $queue[$i].progress = 40

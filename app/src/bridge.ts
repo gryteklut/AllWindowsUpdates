@@ -57,3 +57,9 @@ export async function listenNativeFlyout(onShow: () => void, onHide: () => void)
     stopHide();
   };
 }
+
+export async function listenNativeCheck(onCheck: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => undefined;
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("check-started", () => onCheck());
+}

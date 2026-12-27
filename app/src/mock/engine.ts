@@ -409,18 +409,67 @@ export class MockUnifiedEngine {
 
   dispatch(action: UserAction) {
     if (action.type === "check_now") {
-      if (this.state.windows.status === "deferred") {
+      const idle =
+        this.state.overallStatus === "up_to_date" &&
+        this.state.queue.length === 0 &&
+        (this.state.windows.status === "up_to_date" || this.state.windows.status === "deferred") &&
+        (this.state.device?.status ?? "idle") === "idle";
+      const phases: Array<{ phase: NonNullable<UpdateState["checkPhase"]>; text: string }> = [
+        { phase: "starting", text: "Checking for updates…" },
+        { phase: "apps", text: "Checking apps…" },
+      ];
+      if (this.state.settings.includeStoreOffice !== "Off") {
+        if (this.state.settings.updateStore !== false) phases.push({ phase: "store", text: "Checking Store…" });
+        if (this.state.settings.updateOffice !== false) phases.push({ phase: "office", text: "Checking Office…" });
+      }
+      phases.push({ phase: "windows", text: "Checking Windows updates…" });
+      if (this.state.settings.driversFirmware !== "Off" && this.state.device?.vendor && this.state.device.vendor !== "none") {
+        phases.push({ phase: "drivers", text: "Checking drivers…" });
+      }
+      const paint = (index: number) => {
+        const step = phases[index];
         this.state = withDerived({
           ...this.state,
-          queue: [firefoxDownloading(8), vscodeQueued()],
-          waiting: [chromeWaiting()],
-          overallStatus: "updating",
+          overallStatus: "checking",
+          checkPhase: step.phase,
+          checkStatusText: step.text,
+          lastCheckAt: iso(),
         });
         this.emit();
-        this.startLiveProgress();
-        return;
-      }
-      this.runUpdate();
+      };
+      paint(0);
+      phases.forEach((_, index) => {
+        if (index === 0) return;
+        window.setTimeout(() => paint(index), index * 220);
+      });
+      window.setTimeout(() => {
+        if (idle && this.state.windows.status !== "deferred") {
+          this.state = withDerived({
+            ...this.state,
+            overallStatus: "up_to_date",
+            checkPhase: null,
+            checkStatusText: null,
+            lastCheckAt: iso(),
+          });
+          this.emit();
+          return;
+        }
+        if (this.state.windows.status === "deferred") {
+          this.state = withDerived({
+            ...this.state,
+            queue: [firefoxDownloading(8), vscodeQueued()],
+            waiting: [chromeWaiting()],
+            overallStatus: "updating",
+            checkPhase: null,
+            checkStatusText: null,
+            lastCheckAt: iso(),
+          });
+          this.emit();
+          this.startLiveProgress();
+          return;
+        }
+        this.runUpdate();
+      }, Math.max(700, phases.length * 220 + 180));
       return;
     }
     if (action.type === "save_settings" && action.settings) {

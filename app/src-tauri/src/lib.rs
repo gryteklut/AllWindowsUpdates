@@ -1,4 +1,6 @@
+mod user_settings;
 mod wau;
+mod webview_data;
 mod windows;
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -14,6 +16,8 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, WindowEvent,
 };
+#[cfg(windows)]
+use std::process::Command;
 
 const TRAY_ID: &str = "updatedock-tray";
 
@@ -125,12 +129,23 @@ fn apply_tray_status(app: &AppHandle, status: &str) {
 }
 
 fn current_settings() -> Value {
-    if config_path().exists() {
-        if let Ok(config) = read_json_file(&config_path()) {
-            return windows::settings_from_config(&config);
-        }
+    user_settings::load_effective_settings(&data_root())
+}
+
+pub fn prepare_desktop_process() {
+    #[cfg(windows)]
+    webview_data::ensure_webview2_user_data_folder();
+}
+
+fn trigger_scheduled_task(name: &str) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("schtasks").args(["/Run", "/TN", name]).status();
     }
-    windows::default_settings()
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+    }
 }
 
 fn current_state() -> Result<Value, String> {
@@ -248,6 +263,8 @@ fn get_config() -> Result<Value, String> {
     } else if let Some(obj) = config.as_object_mut() {
         obj.entry("engine").or_insert(Value::String("standalone".into()));
     }
+    let settings = current_settings();
+    user_settings::overlay_config_settings(&mut config, &settings);
     Ok(config)
 }
 
@@ -279,12 +296,16 @@ fn write_user_action(action: UserAction) -> Result<(), String> {
     }
     if action.action_type == "save_settings" {
         if let Some(settings) = &action.settings {
-            windows::write_settings(&config_path(), settings)?;
+            user_settings::persist_user_settings(&data_root(), settings)?;
+            let _ = windows::write_settings(&config_path(), settings);
         }
     }
 
-    if action.action_type == "check_now" && wau::detect_wau().is_some() {
-        wau::trigger_wau_task()?;
+    if action.action_type == "check_now" {
+        if wau::detect_wau().is_some() {
+            let _ = wau::trigger_wau_task();
+        }
+        trigger_scheduled_task("UpdateDock-Worker");
     }
 
     if matches!(action.action_type.as_str(), "defer" | "update_when_closed") {
@@ -347,14 +368,20 @@ fn position_flyout(window: &WebviewWindow) {
         .flatten()
         .or_else(|| window.primary_monitor().ok().flatten());
     let Some(monitor) = monitor else { return };
-    let scale = monitor.scale_factor();
-    let screen = monitor.size();
-    let origin = monitor.position();
+    let scale = window.scale_factor().unwrap_or_else(|_| monitor.scale_factor());
+    let work = monitor.work_area();
     let Ok(win) = window.outer_size() else { return };
     let margin = (12.0 * scale).round() as i32;
-    let taskbar = (48.0 * scale).round() as i32;
-    let x = origin.x + screen.width as i32 - win.width as i32 - margin;
-    let y = origin.y + screen.height as i32 - win.height as i32 - taskbar - margin;
+    let mut x = work.position.x + work.size.width as i32 - win.width as i32 - margin;
+    let mut y = work.position.y + work.size.height as i32 - win.height as i32 - margin;
+    let min_x = work.position.x + margin;
+    let min_y = work.position.y + margin;
+    if x < min_x {
+        x = min_x;
+    }
+    if y < min_y {
+        y = min_y;
+    }
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
@@ -422,6 +449,7 @@ fn toggle_flyout(app: &AppHandle) {
 
 fn apply_window_glass(window: &WebviewWindow) {
     let _ = window.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+    let _ = window.set_shadow(true);
     #[cfg(target_os = "windows")]
     {
         let dark = window
@@ -435,7 +463,45 @@ fn apply_window_glass(window: &WebviewWindow) {
         };
         let _ = window_vibrancy::apply_mica(window, None)
             .or_else(|_| window_vibrancy::apply_acrylic(window, Some(acrylic)));
+        apply_windows_chrome(window, dark);
     }
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_chrome(window: &WebviewWindow, dark: bool) {
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWCP_ROUND: u32 = 2;
+
+    let Ok(hwnd) = window.hwnd() else { return };
+    unsafe {
+        let corner = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd.0 as isize,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const u32 as *const core::ffi::c_void,
+            std::mem::size_of_val(&corner) as u32,
+        );
+        // COLORREF is 0x00BBGGRR. Keep a quiet Windows 11 edge instead of a hard white frame.
+        let border: u32 = if dark { 0x002B2B2B } else { 0x00E5E5E5 };
+        let _ = DwmSetWindowAttribute(
+            hwnd.0 as isize,
+            DWMWA_BORDER_COLOR,
+            &border as *const u32 as *const core::ffi::c_void,
+            std::mem::size_of_val(&border) as u32,
+        );
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: isize,
+        dw_attribute: u32,
+        pv_attribute: *const core::ffi::c_void,
+        cb_attribute: u32,
+    ) -> i32;
 }
 
 fn recently_shown(app: &AppHandle) -> bool {
@@ -455,10 +521,10 @@ fn hide_flyout(app: AppHandle) {
 }
 
 #[tauri::command]
-fn resize_flyout(app: AppHandle, height: u32) {
+fn resize_flyout(app: AppHandle, height: f64) {
     if let Some(window) = app.get_webview_window("main") {
-        let clamped = height.clamp(46, 560);
-        let _ = window.set_size(tauri::LogicalSize::new(268.0, clamped as f64));
+        let clamped = height.ceil().clamp(46.0, 520.0);
+        let _ = window.set_size(tauri::LogicalSize::new(268.0, clamped));
         position_flyout(&window);
     }
 }
@@ -480,6 +546,7 @@ fn start_watcher(app: AppHandle) -> Result<RecommendedWatcher, String> {
                             || n.eq_ignore_ascii_case("device-state.json")
                             || n.eq_ignore_ascii_case("store-office-state.json")
                             || n.eq_ignore_ascii_case("config.json")
+                            || n.eq_ignore_ascii_case("user-settings.json")
                     })
                     .unwrap_or(false)
             });
@@ -517,6 +584,9 @@ fn start_watcher(app: AppHandle) -> Result<RecommendedWatcher, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_flyout(app);
+        }))
         .manage(WatchGuard::default())
         .manage(FlyoutGuard::default())
         .invoke_handler(tauri::generate_handler![
@@ -551,6 +621,7 @@ pub fn run() {
                             settings: None,
                         });
                         show_flyout(app);
+                        let _ = app.emit("check-started", ());
                     }
                     "pause" => {
                         let _ = write_user_action(UserAction {
