@@ -138,14 +138,22 @@ pub fn overlay_config_settings(config: &mut Value, settings: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_root() -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("updatedock-settings-{stamp}"));
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "updatedock-settings-{}-{}-{}",
+            std::process::id(),
+            stamp,
+            n
+        ));
         fs::create_dir_all(root.join("signals")).unwrap();
         root
     }
