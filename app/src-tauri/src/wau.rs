@@ -694,8 +694,11 @@ pub fn read_wau_log(paths: &WauPaths, package_id: &str) -> Option<String> {
 pub fn trigger_wau_task() -> Result<(), String> {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
         let status = Command::new("schtasks")
             .args(["/Run", "/TN", WAU_TASK])
+            .creation_flags(CREATE_NO_WINDOW)
             .status()
             .map_err(|e| e.to_string())?;
         if status.success() {

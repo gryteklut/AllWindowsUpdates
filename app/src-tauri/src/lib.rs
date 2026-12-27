@@ -140,7 +140,12 @@ pub fn prepare_desktop_process() {
 fn trigger_scheduled_task(name: &str) {
     #[cfg(windows)]
     {
-        let _ = Command::new("schtasks").args(["/Run", "/TN", name]).status();
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let _ = Command::new("schtasks")
+            .args(["/Run", "/TN", name])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
     }
     #[cfg(not(windows))]
     {
@@ -301,17 +306,11 @@ fn write_user_action(action: UserAction) -> Result<(), String> {
         }
     }
 
-    if action.action_type == "check_now" {
-        if wau::detect_wau().is_some() {
-            let _ = wau::trigger_wau_task();
-        }
-        trigger_scheduled_task("UpdateDock-Worker");
-    }
-
     if matches!(action.action_type.as_str(), "defer" | "update_when_closed") {
         remember_deferral(&action)?;
     }
 
+    let check_now = action.action_type == "check_now";
     let dir = data_root().join("signals");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
@@ -332,6 +331,13 @@ fn write_user_action(action: UserAction) -> Result<(), String> {
     fs::write(&tmp, serde_json::to_vec_pretty(&body).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+
+    if check_now {
+        if wau::detect_wau().is_some() {
+            let _ = wau::trigger_wau_task();
+        }
+        trigger_scheduled_task("UpdateDock-Worker");
+    }
     Ok(())
 }
 

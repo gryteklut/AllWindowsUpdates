@@ -277,7 +277,7 @@ function Update-UpdateDockWingetSources {
         [Parameter(Mandatory)][string]$WingetPath,
         [int]$TimeoutSec = 120
     )
-    return Invoke-UpdateDockProcess -FilePath $WingetPath -ArgumentList @('source', 'update', '--disable-interactivity') -TimeoutSec $TimeoutSec
+    return Invoke-UpdateDockProcess -FilePath $WingetPath -ArgumentList @('source', 'update', '--accept-source-agreements', '--disable-interactivity') -TimeoutSec $TimeoutSec
 }
 
 function Find-UpdateDockHeaderIndex {
@@ -1192,4 +1192,179 @@ function Merge-UpdateDockUserScopeState {
     } catch {
         return @($Queue)
     }
+}
+
+function Get-UpdateDockWingetRepairStampPath {
+    [CmdletBinding()]
+    param([string]$Root)
+    $p = Get-UpdateDockPaths -Root $Root
+    return (Join-Path $p.Root 'winget-repair.json')
+}
+
+function Test-UpdateDockWingetRepairDue {
+    [CmdletBinding()]
+    param(
+        [string]$Root,
+        [int]$Hours = 24
+    )
+    if ($Hours -lt 1) { $Hours = 24 }
+    $path = Get-UpdateDockWingetRepairStampPath -Root $Root
+    if (-not (Test-Path -LiteralPath $path)) { return $true }
+    try {
+        $doc = Read-UpdateDockJson -Path $path
+        if (-not $doc -or -not $doc.lastAttemptAt) { return $true }
+        $when = ([datetime]$doc.lastAttemptAt).ToUniversalTime()
+        return (([datetime]::UtcNow - $when).TotalHours -ge $Hours)
+    } catch {
+        return $true
+    }
+}
+
+function Set-UpdateDockWingetRepairStamp {
+    [CmdletBinding()]
+    param(
+        [string]$Root,
+        [string]$Result
+    )
+    $path = Get-UpdateDockWingetRepairStampPath -Root $Root
+    $doc = [pscustomobject]@{
+        lastAttemptAt = [datetime]::UtcNow.ToString('o')
+        result        = $(if ($Result) { $Result } else { 'unknown' })
+    }
+    Write-UpdateDockAtomicJson -Path $path -Object $doc
+}
+
+function Write-UpdateDockWingetRepairLog {
+    [CmdletBinding()]
+    param(
+        [string]$Root,
+        [Parameter(Mandatory)][string]$Message
+    )
+    try {
+        $p = Get-UpdateDockPaths -Root $Root
+        if (-not (Test-Path -LiteralPath $p.Logs)) {
+            New-Item -ItemType Directory -Path $p.Logs -Force | Out-Null
+        }
+        $logPath = Join-Path $p.Logs 'winget-repair.log'
+        $stamp = [datetime]::UtcNow.ToString('s') + 'Z'
+        Add-Content -LiteralPath $logPath -Value "[$stamp] $Message" -Encoding UTF8
+    } catch {}
+}
+
+function Register-UpdateDockDesktopAppInstaller {
+    [CmdletBinding()]
+    param([string]$Root)
+    $folders = @(Get-UpdateDockDesktopAppInstallerFolders)
+    foreach ($folder in $folders) {
+        if (-not $folder) { continue }
+        $manifest = Join-Path $folder.FullName 'AppxManifest.xml'
+        if (-not (Test-Path -LiteralPath $manifest -ErrorAction SilentlyContinue)) { continue }
+        try {
+            Add-AppxPackage -DisableDevelopmentMode -Register $manifest -ErrorAction Stop
+            Write-UpdateDockWingetRepairLog -Root $Root -Message 'Registered Desktop App Installer from disk.'
+        } catch {
+            Write-UpdateDockWingetRepairLog -Root $Root -Message ('Register skipped: ' + $_.Exception.Message)
+        }
+        try {
+            $null = Add-AppxProvisionedPackage -Online -PackagePath $folder.FullName -SkipLicense -ErrorAction Stop
+            Write-UpdateDockWingetRepairLog -Root $Root -Message 'Provisioned Desktop App Installer for all users.'
+        } catch {
+            Write-UpdateDockWingetRepairLog -Root $Root -Message ('Provision skipped: ' + $_.Exception.Message)
+        }
+    }
+}
+
+function Invoke-UpdateDockWinGetPackageRepair {
+    [CmdletBinding()]
+    param(
+        [string]$Root,
+        [int]$TimeoutSec = 180
+    )
+    if ($TimeoutSec -lt 30) { $TimeoutSec = 30 }
+    $hostExe = Get-UpdateDockPowerShellHost
+    $command = @'
+$ErrorActionPreference = "Stop"
+$ConfirmPreference = "SilentlyContinue"
+$ProgressPreference = "SilentlyContinue"
+try {
+    $nuget = Get-PackageProvider -Name NuGet -ErrorAction SilentlyContinue
+    if (-not $nuget) {
+        Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
+    }
+} catch {}
+try {
+    $mod = Get-Module -ListAvailable -Name "Microsoft.WinGet.Client" -ErrorAction SilentlyContinue
+    if (-not $mod) {
+        try {
+            Install-Module -Name Microsoft.WinGet.Client -Force -AllowClobber -Scope AllUsers -AcceptLicense -ErrorAction Stop
+        } catch {
+            Install-Module -Name Microsoft.WinGet.Client -Force -AllowClobber -Scope CurrentUser -AcceptLicense -ErrorAction Stop
+        }
+    }
+} catch {}
+Import-Module -Name Microsoft.WinGet.Client -ErrorAction Stop
+Repair-WinGetPackageManager -AllUsers -Force -Latest
+'@
+    Write-UpdateDockWingetRepairLog -Root $Root -Message 'Attempting Repair-WinGetPackageManager with a bounded timeout.'
+    $run = Invoke-UpdateDockProcess -FilePath $hostExe -ArgumentList @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-NonInteractive', '-Command', $command
+    ) -TimeoutSec $TimeoutSec
+    if ($run.TimedOut) {
+        Write-UpdateDockWingetRepairLog -Root $Root -Message 'WinGet package manager repair timed out.'
+        return $false
+    }
+    if ($run.ExitCode -ne 0) {
+        Write-UpdateDockWingetRepairLog -Root $Root -Message ('WinGet package manager repair exited ' + $run.ExitCode)
+        return $false
+    }
+    Write-UpdateDockWingetRepairLog -Root $Root -Message 'WinGet package manager repair completed.'
+    return $true
+}
+
+function Repair-UpdateDockWinget {
+    <#
+    .SYNOPSIS
+        Idempotent SYSTEM-safe repair for a missing winget.exe.
+        Registers Desktop App Installer when it is already on disk, then tries
+        Repair-WinGetPackageManager. Network or module failures stay in the log
+        and never fail the caller.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$Root,
+        [int]$TimeoutSec = 180
+    )
+    $existing = Find-UpdateDockWinget
+    if ($existing) { return $existing }
+    if ($env:OS -ne 'Windows_NT') {
+        Write-UpdateDockWingetRepairLog -Root $Root -Message 'winget repair skipped on this host.'
+        return $null
+    }
+
+    Write-UpdateDockWingetRepairLog -Root $Root -Message 'winget.exe was not found; starting repair.'
+    try {
+        Register-UpdateDockDesktopAppInstaller -Root $Root
+    } catch {
+        Write-UpdateDockWingetRepairLog -Root $Root -Message ('Desktop App Installer register failed: ' + $_.Exception.Message)
+    }
+
+    $found = Find-UpdateDockWinget
+    if ($found) {
+        Write-UpdateDockWingetRepairLog -Root $Root -Message 'winget.exe is available after package registration.'
+        return $found
+    }
+
+    try {
+        $null = Invoke-UpdateDockWinGetPackageRepair -Root $Root -TimeoutSec $TimeoutSec
+    } catch {
+        Write-UpdateDockWingetRepairLog -Root $Root -Message ('WinGet repair failed: ' + $_.Exception.Message)
+    }
+
+    $found = Find-UpdateDockWinget
+    if ($found) {
+        Write-UpdateDockWingetRepairLog -Root $Root -Message 'winget.exe is available after package manager repair.'
+        return $found
+    }
+    Write-UpdateDockWingetRepairLog -Root $Root -Message 'winget.exe is still unavailable after repair.'
+    return $null
 }

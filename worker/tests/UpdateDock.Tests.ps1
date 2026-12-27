@@ -162,11 +162,11 @@ Describe 'Check status text' {
     It 'writes a live checking phrase into state.json' {
         $root = Join-Path $script:TempRoot 'check-status'
         $paths = Initialize-UpdateDockDirectories -Root $root
-        Set-UpdateDockCheckStatus -Root $paths.Root -Phase 'apps' -Text 'Checking apps…'
+        Set-UpdateDockCheckStatus -Root $paths.Root -Phase 'apps' -Text 'Checking apps...'
         $state = Read-UpdateDockJson -Path $paths.State
         $state.overallStatus | Should -Be 'checking'
         $state.checkPhase | Should -Be 'apps'
-        $state.checkStatusText | Should -Be 'Checking apps…'
+        $state.checkStatusText | Should -Be 'Checking apps...'
     }
 }
 

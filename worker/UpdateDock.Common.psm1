@@ -71,7 +71,7 @@ function Initialize-UpdateDockDirectories {
 function Get-UpdateDockDesktopAppInstallerInfo {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$FolderName)
-    if ($FolderName -match '^Microsoft\.DesktopAppInstaller_([0-9]+(?:\.[0-9]+){1,3})_(x64|arm64|x86)_') {
+    if ($FolderName -match '^Microsoft\.DesktopAppInstaller_([0-9]+(?:\.[0-9]+){1,3})_(x64|arm64|x86|neutral)_') {
         try {
             return [pscustomobject]@{
                 Name    = $FolderName
@@ -126,9 +126,81 @@ function Select-UpdateDockWingetCandidate {
     }
     $matched = @($parsed | Where-Object { $_.Arch -eq $want } | Sort-Object Version -Descending)
     if ($matched.Count -gt 0) { return $matched[0] }
+    $neutral = @($parsed | Where-Object { $_.Arch -eq 'neutral' } | Sort-Object Version -Descending)
+    if ($neutral.Count -gt 0) { return $neutral[0] }
     $any = @($parsed | Sort-Object Version -Descending)
     if ($any.Count -gt 0) { return $any[0] }
     return $null
+}
+
+function Test-UpdateDockRunningAsSystem {
+    [CmdletBinding()]
+    param()
+    try {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        if ($identity -and $identity.User -and $identity.User.Value -eq 'S-1-5-18') { return $true }
+    } catch {}
+    if ($env:USERNAME -eq 'SYSTEM') { return $true }
+    return $false
+}
+
+function Get-UpdateDockWindowsAppsRoots {
+    [CmdletBinding()]
+    param()
+    $roots = @()
+    $bases = @()
+    if (${env:ProgramFiles}) { $bases += ${env:ProgramFiles} }
+    if (${env:ProgramW6432}) { $bases += ${env:ProgramW6432} }
+    if (${env:ProgramFiles(x86)}) { $bases += ${env:ProgramFiles(x86)} }
+    if ($env:OS -eq 'Windows_NT') {
+        $bases += @('C:\Program Files', 'C:\Program Files (x86)')
+    }
+    foreach ($base in $bases) {
+        if (-not $base) { continue }
+        try {
+            $windowsApps = Join-Path $base 'WindowsApps' -ErrorAction Stop
+        } catch {
+            continue
+        }
+        if ($roots -notcontains $windowsApps) { $roots += $windowsApps }
+    }
+    return $roots
+}
+
+function Get-UpdateDockDesktopAppInstallerFolders {
+    [CmdletBinding()]
+    param()
+    $folders = @()
+    foreach ($windowsApps in @(Get-UpdateDockWindowsAppsRoots)) {
+        if (-not $windowsApps) { continue }
+        if (-not (Test-Path -LiteralPath $windowsApps -ErrorAction SilentlyContinue)) { continue }
+        try {
+            $packages = @(Get-ChildItem -LiteralPath $windowsApps -Directory -Filter 'Microsoft.DesktopAppInstaller_*' -Force -ErrorAction SilentlyContinue)
+        } catch {
+            $packages = @()
+        }
+        foreach ($pkg in $packages) {
+            if ($pkg) { $folders += $pkg }
+        }
+    }
+    return $folders
+}
+
+function Add-UpdateDockWingetPathCandidate {
+    param(
+        [array]$List,
+        [string]$Name,
+        [string]$Path
+    )
+    $out = @()
+    foreach ($existing in @($List)) {
+        if ($existing) { $out += $existing }
+        if ($existing -and $existing.Path -eq $Path) { return $out }
+    }
+    if ($Path) {
+        $out += [pscustomobject]@{ Name = $Name; Path = $Path }
+    }
+    return $out
 }
 
 function Test-UpdateDockWingetBinary {
@@ -150,65 +222,92 @@ function Find-UpdateDockWinget {
     .SYNOPSIS
         Locate winget.exe in SYSTEM context via DesktopAppInstaller package path.
         SYSTEM cannot rely on the user WindowsApps execution alias.
-        Picks the newest semantic version for the current architecture (x64/arm64)
+        Picks the newest semantic version for the current architecture (x64/arm64/neutral)
         and verifies the binary with --version.
     #>
     [CmdletBinding()]
     param()
 
-    $programFiles = ${env:ProgramFiles}
-    if (-not $programFiles -and $env:OS -eq 'Windows_NT') { $programFiles = 'C:\Program Files' }
-
-    $windowsApps = $null
-    if ($programFiles) {
-        try { $windowsApps = Join-Path $programFiles 'WindowsApps' -ErrorAction Stop } catch { $windowsApps = $null }
+    $candidates = @()
+    foreach ($pkg in @(Get-UpdateDockDesktopAppInstallerFolders)) {
+        if (-not $pkg) { continue }
+        $exe = Join-Path $pkg.FullName 'winget.exe'
+        $candidates = @(Add-UpdateDockWingetPathCandidate -List $candidates -Name $pkg.Name -Path $exe)
     }
-    if ($windowsApps -and (Test-Path -LiteralPath $windowsApps -ErrorAction SilentlyContinue)) {
-        $pattern = Join-Path $windowsApps 'Microsoft.DesktopAppInstaller_*_*__8wekyb3d8bbwe'
-        $packages = @(Get-Item -Path $pattern -ErrorAction SilentlyContinue)
-        $candidates = @()
-        foreach ($pkg in $packages) {
-            $exe = Join-Path $pkg.FullName 'winget.exe'
-            $candidates += [pscustomobject]@{ Name = $pkg.Name; Path = $exe }
+
+    $ordered = @()
+    $preferred = Select-UpdateDockWingetCandidate -Candidates $candidates
+    if ($preferred) { $ordered += $preferred }
+    foreach ($c in @($candidates)) {
+        if ($preferred -and $c.Path -eq $preferred.Path) { continue }
+        $info = $null
+        if ($c.Name) { $info = Get-UpdateDockDesktopAppInstallerInfo -FolderName $c.Name }
+        if ($info) {
+            $ordered += [pscustomobject]@{ Name = $c.Name; Path = $c.Path; Version = $info.Version; Arch = $info.Arch }
+        } else {
+            $ordered += $c
         }
-        $ordered = @()
-        $preferred = Select-UpdateDockWingetCandidate -Candidates $candidates
-        if ($preferred) { $ordered += $preferred }
-        foreach ($c in $candidates) {
-            if ($preferred -and $c.Path -eq $preferred.Path) { continue }
-            $info = Get-UpdateDockDesktopAppInstallerInfo -FolderName $c.Name
-            if ($info) {
-                $ordered += [pscustomobject]@{ Name = $c.Name; Path = $c.Path; Version = $info.Version; Arch = $info.Arch }
-            }
-        }
-        $ordered = @($ordered | Sort-Object { if ($_.Version) { $_.Version } else { [version]'0.0' } } -Descending)
-        if ($preferred) {
-            $rest = @($ordered | Where-Object { $_.Path -ne $preferred.Path })
-            $ordered = @($preferred) + $rest
-        }
-        foreach ($item in $ordered) {
-            if ($item.Path -and (Test-UpdateDockWingetBinary -WingetPath $item.Path)) {
-                return $item.Path
-            }
+    }
+    $ordered = @($ordered | Sort-Object { if ($_.Version) { $_.Version } else { [version]'0.0' } } -Descending)
+    if ($preferred) {
+        $rest = @($ordered | Where-Object { $_.Path -ne $preferred.Path })
+        $ordered = @($preferred) + $rest
+    }
+    foreach ($item in $ordered) {
+        if ($item.Path -and (Test-UpdateDockWingetBinary -WingetPath $item.Path)) {
+            return $item.Path
         }
     }
 
-    # Appx fallback (works when the current identity can enumerate packages)
+    foreach ($appxQuery in @(
+        { Get-AppxPackage -AllUsers -Name 'Microsoft.DesktopAppInstaller' -ErrorAction Stop },
+        { Get-AppxPackage -Name 'Microsoft.DesktopAppInstaller' -ErrorAction Stop }
+    )) {
+        try {
+            $appxList = @(& $appxQuery | Sort-Object Version -Descending)
+            foreach ($appx in $appxList) {
+                if (-not $appx -or -not $appx.InstallLocation) { continue }
+                $exe = Join-Path $appx.InstallLocation 'winget.exe'
+                if (Test-UpdateDockWingetBinary -WingetPath $exe) { return $exe }
+            }
+        } catch {
+            # SYSTEM may lack Appx cmdlets in constrained sessions; path scan above is primary.
+        }
+    }
+
     try {
-        $appx = Get-AppxPackage -AllUsers -Name 'Microsoft.DesktopAppInstaller' -ErrorAction Stop |
-            Sort-Object Version -Descending |
-            Select-Object -First 1
-        if ($appx -and $appx.InstallLocation) {
-            $exe = Join-Path $appx.InstallLocation 'winget.exe'
+        $provisioned = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop |
+            Where-Object { $_ -and $_.DisplayName -eq 'Microsoft.DesktopAppInstaller' })
+        foreach ($pkg in $provisioned) {
+            if (-not $pkg -or -not $pkg.InstallLocation) { continue }
+            $exe = Join-Path $pkg.InstallLocation 'winget.exe'
             if (Test-UpdateDockWingetBinary -WingetPath $exe) { return $exe }
         }
-    } catch {
-        # SYSTEM may lack Appx cmdlets in constrained sessions; path scan above is primary.
-    }
+    } catch {}
 
-    $cmd = Get-Command 'winget.exe' -ErrorAction SilentlyContinue
-    if ($cmd -and $cmd.Source -and (Test-UpdateDockWingetBinary -WingetPath $cmd.Source)) {
-        return $cmd.Source
+    if (-not (Test-UpdateDockRunningAsSystem)) {
+        if ($env:LOCALAPPDATA) {
+            $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+            if (Test-UpdateDockWingetBinary -WingetPath $alias) { return $alias }
+        }
+        $cmd = Get-Command 'winget.exe' -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source -and (Test-UpdateDockWingetBinary -WingetPath $cmd.Source)) {
+            return $cmd.Source
+        }
+        if ($env:PATH) {
+            foreach ($dir in @($env:PATH -split ';')) {
+                if (-not $dir) { continue }
+                try {
+                    $exe = Join-Path $dir.Trim() 'winget.exe' -ErrorAction Stop
+                    if (Test-UpdateDockWingetBinary -WingetPath $exe) { return $exe }
+                } catch {}
+            }
+        }
+    } else {
+        $cmd = Get-Command 'winget.exe' -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source -and (Test-UpdateDockWingetBinary -WingetPath $cmd.Source)) {
+            return $cmd.Source
+        }
     }
 
     return $null
@@ -830,6 +929,11 @@ Export-ModuleMember -Function @(
     'Get-UpdateDockPaths',
     'Initialize-UpdateDockDirectories',
     'Find-UpdateDockWinget',
+    'Repair-UpdateDockWinget',
+    'Test-UpdateDockWingetRepairDue',
+    'Set-UpdateDockWingetRepairStamp',
+    'Get-UpdateDockDesktopAppInstallerFolders',
+    'Test-UpdateDockRunningAsSystem',
     'Get-UpdateDockDesktopAppInstallerInfo',
     'Get-UpdateDockPreferredArchitecture',
     'Select-UpdateDockWingetCandidate',

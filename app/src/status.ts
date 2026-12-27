@@ -129,8 +129,16 @@ export function liveCheckStatusText(state: UpdateState | null, fallback = t("che
   return text || fallback;
 }
 
+export function shouldDisplayCheckStatus(state: UpdateState | null): boolean {
+  if (!state) return false;
+  if (appsAreActive(state) || deviceAreActive(state.device)) return false;
+  if (state.overallStatus === "checking") return true;
+  return Boolean(state.checkStatusText?.trim());
+}
+
 export function isResting(state: UpdateState | null): boolean {
   if (!state) return false;
+  if (shouldDisplayCheckStatus(state)) return false;
   if (appsAreActive(state) || windowsAreActive(state.windows) || deviceAreActive(state.device)) return false;
   const windows = state.windows;
   if (windows && !windows.failed && (windows.status === "restart_tonight" || windows.status === "deferred")) {

@@ -18,6 +18,7 @@ import { prefersReducedMotion, useDrawer } from "./motion";
 import {
   checkedSourcesLine,
   liveCheckStatusText,
+  shouldDisplayCheckStatus,
   defaultedSettings,
   heroIconFor,
   isResting,
@@ -246,7 +247,7 @@ export default function App() {
   const shownQueue = visibleQueue(state?.queue ?? []);
   const shownDeviceQueue = visibleDeviceQueue(state?.device);
   const status = userFacingStatus(state);
-  const checkingNow = checkPhase === "checking" || state?.overallStatus === "checking";
+  const checkingNow = checkPhase === "checking" || shouldDisplayCheckStatus(state);
   const summaryLine =
     checkPhase === "summary" && isResting(state) ? checkedSourcesLine(state, draft) : null;
   const checkingText = liveCheckStatusText(state);
@@ -272,7 +273,20 @@ export default function App() {
       closeTimerRef.current = null;
     }
     setFlyoutOpen(true);
-    clearCheckFeedback();
+    const current = stateRef.current;
+    if (shouldDisplayCheckStatus(current) || current?.overallStatus === "checking") {
+      setCheckPhase("checking");
+    } else {
+      clearCheckFeedback();
+    }
+    if (!native) return;
+    void loadNativeState().then((next) => {
+      if (!next) return;
+      setState(next);
+      if (shouldDisplayCheckStatus(next) || next.overallStatus === "checking") {
+        setCheckPhase("checking");
+      }
+    });
   }
 
   function clearCheckFeedback() {

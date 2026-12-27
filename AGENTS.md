@@ -26,9 +26,11 @@ Helpers live in `worker/UpdateDock.Hardening.ps1`, dot-sourced by `UpdateDock.Co
 
 ### Discovery and winget resolution
 
-- `Find-UpdateDockWinget` enumerates `Microsoft.DesktopAppInstaller_*`, parses the folder version as `[version]` (so `1.10` beats `1.9`), prefers the current architecture (`x64` or `arm64`), and accepts a candidate only after `winget --version` succeeds within 20 seconds.
+- `Find-UpdateDockWinget` enumerates `Microsoft.DesktopAppInstaller_*` under Program Files WindowsApps, parses the folder version as `[version]` (so `1.10` beats `1.9`), prefers the current architecture (`x64`, `arm64`, or `neutral`), checks `Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller`, and accepts a candidate only after `winget --version` succeeds within 20 seconds. Non-SYSTEM callers may also use the LocalAppData alias and PATH.
+- When `Find-UpdateDockWinget` returns `$null`, `Repair-UpdateDockWinget` registers or provisions Desktop App Installer if it is already on disk, then tries `Repair-WinGetPackageManager -AllUsers -Force -Latest` with a bounded timeout. Setup calls it once; the SYSTEM worker retries at most once per 24 hours.
 - Upgrade discovery prefers `Microsoft.WinGet.Client` / `Get-WinGetPackage` when that module is installed.
-- The CLI fallback sets UTF-8 console output, asks for `--include-unknown`, retries without that flag on older winget builds, and runs `winget source update` when the output or HRESULT looks like a stale or broken source.
+- The CLI fallback sets UTF-8 console output, asks for `--include-unknown`, retries without that flag on older winget builds, and runs `winget source update --accept-source-agreements` when the output or HRESULT looks like a stale or broken source. Every winget upgrade also passes `--accept-package-agreements`.
+- Worker check-status strings stay ASCII (`Checking apps...`) so Windows PowerShell 5.1 cannot write mojibake into `state.json`.
 - The table parser finds columns from localized headers (English, Norwegian, German, and similar), ignores spinner and progress lines, keeps `Unknown` installed versions, and drops truncated IDs that end in `…` or `...`.
 
 ### Dual scope

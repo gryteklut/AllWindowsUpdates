@@ -187,6 +187,17 @@ if (-not (Test-Path -LiteralPath $configDest)) {
     Write-UpdateDockAtomicJson -Path $configDest -Object $existing
 }
 
+try {
+    $winget = Repair-UpdateDockWinget -Root $DataRoot
+    if ($winget) {
+        Write-InitLog "winget ready: $winget"
+    } else {
+        Write-InitLog 'winget.exe is not available yet; the worker will retry later.'
+    }
+} catch {
+    Write-InitLog "winget repair skipped: $($_.Exception.Message)"
+}
+
 if (-not $SkipTask) {
     $pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $worker = Join-Path $InstallRoot 'worker\UpdateDock.Worker.ps1'
